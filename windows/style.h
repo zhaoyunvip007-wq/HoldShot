@@ -1,0 +1,116 @@
+#pragma once
+#include <objidl.h>
+#include <gdiplus.h>
+#include "ui.h"
+struct Surface {
+    Gdiplus::Graphics g;
+    Gdiplus::FontFamily family{L"Microsoft YaHei UI"};
+    Surface(HDC dc,int dpi):g(dc){
+        g.SetPageUnit(Gdiplus::UnitPixel);g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit);
+        g.ScaleTransform(dpi/96.f,dpi/96.f);
+    }
+    static Gdiplus::Color color(int rgb){return Gdiplus::Color(0xff000000U|unsigned(rgb));}
+    void box(float x,float y,float w,float h,float r,int rgb){
+        Gdiplus::SolidBrush b(color(rgb));
+        if(r==0){g.FillRectangle(&b,x,y,w,h);return;}
+        float d=2*r;
+        if(w==d&&h==d){g.FillEllipse(&b,x,y,w,h);return;}
+        Gdiplus::GraphicsPath p;
+        p.AddArc(x,y,d,d,180.f,90.f);
+        p.AddArc(x+w-d,y,d,d,270.f,90.f);
+        p.AddArc(x+w-d,y+h-d,d,d,0.f,90.f);
+        p.AddArc(x,y+h-d,d,d,90.f,90.f);
+        p.CloseFigure();g.FillPath(&b,&p);
+    }
+    void line(float x,float y,float a,float b,float w,int rgb){
+        Gdiplus::Pen p(color(rgb),w);p.SetStartCap(Gdiplus::LineCapRound);p.SetEndCap(Gdiplus::LineCapRound);
+        g.DrawLine(&p,x,y,a,b);
+    }
+    void label(int x,int cy,int width,const wstring& s,int size,int rgb,int align,bool bold){
+        Gdiplus::Font font(family.IsAvailable()?&family:Gdiplus::FontFamily::GenericSansSerif(),
+                           float(size),bold?Gdiplus::FontStyleBold:Gdiplus::FontStyleRegular,Gdiplus::UnitPixel);
+        Gdiplus::SolidBrush b(color(rgb));
+        Gdiplus::StringFormat fmt(Gdiplus::StringFormatFlagsNoWrap);
+        fmt.SetAlignment((Gdiplus::StringAlignment)align);fmt.SetLineAlignment(Gdiplus::StringAlignmentCenter);
+        fmt.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
+        g.DrawString(s.c_str(),-1,&font,Gdiplus::RectF(float(x),float(cy-16),float(width),32.f),&fmt,&b);
+    }
+    void logo(int,int,int){} // Draw the original icon at native resolution after GDI+ flushes.
+};
+ViewState ui;
+HDC buffer=nullptr;
+HGDIOBJ previous=nullptr;
+HBITMAP pixels=nullptr;
+bool repaint=true;
+void disposeBuffer(){
+    if(buffer){SelectObject(buffer,previous);DeleteObject(pixels);DeleteDC(buffer);buffer=nullptr;}
+}
+void render(HDC dc){
+    if(!buffer){
+        buffer=CreateCompatibleDC(dc);
+        pixels=CreateCompatibleBitmap(dc,u(W),u(H));previous=SelectObject(buffer,pixels);repaint=true;
+    }
+    if(!repaint)return;
+    repaint=false;
+    {Surface painter(buffer,scale);scene(painter,ui);}
+    DrawIconEx(buffer,u(18),u(14),icon,u(50),u(50),0,nullptr,DI_NORMAL);
+}
+void refreshUI(){
+    repaint=true;
+    RedrawWindow(win,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
+}
+void layoutUI(){
+    for(auto a:controls){
+        HWND b=GetDlgItem(win,a.id);
+        SetWindowPos(b,nullptr,u(a.x),u(a.y),u(a.x+a.w)-u(a.x),u(a.y+a.h)-u(a.y),SWP_NOZORDER|SWP_NOACTIVATE);
+    }
+    disposeBuffer();refreshUI();
+}
+void syncUI(){
+    ui.sound=sound;ui.delay=delay;ui.paused=paused;ui.busy=state!=idle;ui.saving=state==saving;
+    ui.status=state==recording?progress.substr(0,8):state==wait3?tr(L"倒计时",L"Countdown"):state==saving?tr(L"保存中",L"Saving"):tr(L"准备中",L"Starting");
+    for(auto a:controls){
+        HWND b=GetDlgItem(win,a.id);
+        if(!b)continue;
+        bool on=visibleControl(a.id,ui);
+        if(bool(GetWindowLongPtrW(b,GWL_STYLE)&WS_VISIBLE)!=on)ShowWindow(b,on?SW_SHOWNOACTIVATE:SW_HIDE);
+        EnableWindow(b,allowedControl(a.id,ui));
+    }
+    SetDlgItemTextW(win,Lang,english?L"简体中文":L"English");
+    SetDlgItemTextW(win,OpenMovies,tr(L"打开录屏文件夹",L"Open recordings"));
+    SetDlgItemTextW(win,ExitApp,tr(L"退出",L"Quit"));
+    const wchar_t* labels[]={tr(L"截图等待 0.3 秒",L"Capture after 0.3 s"),tr(L"截图等待 0.4 秒",L"Capture after 0.4 s"),tr(L"截图等待 0.5 秒",L"Capture after 0.5 s"),tr(L"截图等待 0.7 秒",L"Capture after 0.7 s")};
+    for(int i=0;i<4;i++)SetDlgItemTextW(win,DelayStart+i,labels[i]);
+    SetDlgItemTextW(win,MainToggle,ui.busy?tr(L"停止录屏",L"Stop"):paused?tr(L"开启手势",L"Enable"):tr(L"暂停手势",L"Pause"));
+    SetDlgItemTextW(win,AudioSwitch,sound?tr(L"关闭系统声音和麦克风",L"Disable system audio and mic"):tr(L"开启系统声音和麦克风",L"Enable system audio and mic"));
+    SetDlgItemTextW(win,Help,ui.help?tr(L"返回设置",L"Back"):tr(L"手势帮助",L"Gestures"));
+    SetDlgItemTextW(win,HideApp,ui.help?tr(L"返回设置",L"Back"):tr(L"收起到任务栏",L"Hide to tray"));
+    refreshUI();
+}
+LRESULT CALLBACK hoverControl(HWND b,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){
+    int id=GetDlgCtrlID(b);
+    switch(m){
+    case WM_SETCURSOR:SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;
+    case WM_MOUSEMOVE:if(ui.hover!=id){
+        TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,b,0};TrackMouseEvent(&t);
+        ui.hover=id;refreshUI();
+        }break;
+    case WM_MOUSELEAVE:if(ui.hover==id){ui.hover=-1;refreshUI();}break;
+    case WM_LBUTTONDOWN:ui.down=id;ui.focus=-1;refreshUI();break;
+    case WM_CAPTURECHANGED:case WM_LBUTTONUP:ui.down=-1;refreshUI();break;
+    case WM_SETFOCUS:if(GetKeyState(VK_TAB)&0x8000){ui.focus=id;refreshUI();}break;
+    case WM_KILLFOCUS:ui.focus=-1;refreshUI();break;
+    }
+    return DefSubclassProc(b,m,w,l);
+}
+void paintPanel(){
+    PAINTSTRUCT ps;HDC dc=BeginPaint(win,&ps);
+    render(dc);BitBlt(dc,0,0,u(W),u(H),buffer,0,0,SRCCOPY);
+    EndPaint(win,&ps);
+}
+void paintControl(DRAWITEMSTRUCT* d){
+    POINT origin{0,0};MapWindowPoints(d->hwndItem,win,&origin,1);
+    render(d->hDC);
+    BitBlt(d->hDC,0,0,d->rcItem.right,d->rcItem.bottom,buffer,origin.x,origin.y,SRCCOPY);
+}

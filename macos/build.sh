@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+app="${1:-$PWD/../dist/HoldShot.app}"
+if [[ -e "$app" ]]; then echo "Please choose a new output path: $app" >&2; exit 1; fi
+tmp="$(mktemp -d)"
+trap 'rm -r "$tmp"' EXIT
+mkdir -p "$tmp/AppIcon.iconset" "$app/Contents/MacOS" "$app/Contents/Resources"
+swiftc Gesture.swift Tests.swift -o "$tmp/tests"
+"$tmp/tests"
+swift Icon.swift "$tmp/AppIcon.iconset"
+iconutil --convert icns "$tmp/AppIcon.iconset" --output "$app/Contents/Resources/AppIcon.icns"
+cp Info.plist "$app/Contents/"
+cp ../Practice.html "$app/Contents/Resources/"
+for arch in arm64 x86_64; do
+  swiftc -swift-version 5 -target "$arch-apple-macos15.0" -O -whole-module-optimization -file-prefix-map "$PWD"=macos -module-name HoldShot Language.swift Gesture.swift Pointer.swift Capture.swift Recorder.swift MovieFile.swift App.swift UI.swift -o "$tmp/$arch"
+done
+lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$app/Contents/MacOS/HoldShot"
+codesign --force --sign - "$app"
+codesign --verify --strict --verbose=2 "$app"

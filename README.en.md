@@ -1,0 +1,26 @@
+# HoldShot
+
+[简体中文](README.md) · [Download for Mac](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-macOS-universal.zip) · [Download for Windows](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-Windows11-x64.zip)
+
+<img src="docs/en.png" width="400" alt="Windows layout preview">
+
+Click **EN** in the lower left to switch from Simplified Chinese to English. The app remembers your choice.
+
+- **Select text** by pressing and dragging immediately.
+- **Copy a screenshot** by holding still until the green crosshair appears, then dragging and releasing. Paste the image from the clipboard. The default delay is 0.4 seconds.
+- **Record a region** by holding for 1.2 seconds until the crosshair turns red. Drag within one display and release. A three-second countdown precedes recording. Click Stop on the floating bar to save an MP4.
+- **Cancel** by dragging back to the starting point or cancelling during the countdown.
+
+Audio is off by default. Enable **System audio & mic** before recording to mix system playback with your default microphone. Check microphone access and device availability first. Playback from other apps may be included.
+
+## Installation
+
+**macOS 15 or later, Apple silicon and Intel** — Unzip and move HoldShot.app to Applications. Click Set up and grant Accessibility and Screen & System Audio Recording under Privacy & Security. Relaunch when prompted. If a new build appears enabled but cannot capture, remove just its stale permission entry, add the installed app again and relaunch. Open settings from the viewfinder in the menu bar. Recordings go to `~/Movies/HoldShot`.
+
+**Windows 11 x64, Intel and AMD** — Extract the entire archive locally and run HoldShot.exe. Click the tray icon to reopen settings. Recordings go to HoldShot in your Videos folder. Windows media components are required. The x64 build was cross-compiled and logic-tested. It has not yet been tested on a Windows PC.
+
+Try the included Practice.html offline. The Mac build uses an ad hoc signature and is not notarized. The Windows executable is unsigned. The OS may warn or block launch. Verify the source and [release checksums](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest) or [build locally](BUILD.md).
+
+HoldShot processes mouse gestures while enabled. It writes images to the system clipboard and videos to disk, with no telemetry or uploads. Your own clipboard or file sync settings still apply.
+
+[MIT License](LICENSE)

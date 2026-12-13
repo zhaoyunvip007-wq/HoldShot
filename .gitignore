@@ -1,0 +1,10 @@
+.DS_Store
+dist/
+*.o
+*.dSYM/
+*.app/
+*.zip
+*.exe
+*.mp4
+
+/preview*.png

@@ -1,0 +1,22 @@
+<!doctype html><html lang="zh-Hans"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HoldShot</title><style>
+body{margin:10vh auto;padding:0 22px;max-width:660px;background:#f4f5f7;color:#202124;font:17px/1.6 system-ui}
+section{background:white;border-radius:22px;padding:10px 28px;margin:20px 0}
+button{float:right;color:#0675ed;background:white;border:0;padding:10px 18px;border-radius:18px;cursor:pointer}
+time{font-variant-numeric:tabular-nums;color:#e34434}
+div{padding:25px;background:white;border-radius:16px;min-height:120px;overflow:auto}img{max-width:100%}
+</style>
+<button onclick="translateUI(!english)">EN</button><h1>HoldShot</h1>
+<section><h2>直接拖动，选中这行文字。</h2><p>按住直到出现绿色十字，拖动截图。松手后在下方粘贴。</p>
+<p>继续按到红色十字，拖动录屏。</p><time></time></section>
+<div contenteditable="true"></div><script>
+const $=s=>document.querySelector(s)
+let english=false
+const elements=[...document.querySelectorAll('button,h2,p')], zh=elements.map(e=>e.textContent)
+function translateUI(en){
+ english=en;document.documentElement.lang=en?'en':'zh-Hans'
+ const messages=en?['中文','Drag immediately to select this text.','Hold until green, then drag to capture. Paste the image below.','Hold until red, then drag to record.']:zh
+ elements.forEach((e,i)=>e.textContent=messages[i])
+}
+setInterval(()=>$('time').textContent=new Date().toLocaleTimeString(),250)
+</script></html>
