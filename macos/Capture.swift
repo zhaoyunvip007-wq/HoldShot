@@ -16,11 +16,18 @@ extension NSScreen {
 final class GuideView: NSView {
     var gesture = HoldGesture()
     var scale: CGFloat = 1
+    var frozen:CGImage?
+    var windowFrame:CGRect?
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
+        if let frozen {
+            let image = NSImage(cgImage:frozen,size:bounds.size)
+            image.draw(in:bounds,from:.zero,operation:.copy,fraction:1,respectFlipped:true,hints:nil)
+        }
         let g = gesture
         let p = CGPoint(x:g.position.x-g.limit.minX,y:g.position.y-g.limit.minY)
-        let r = g.selection.offsetBy(dx:-g.limit.minX,dy:-g.limit.minY)
+        let crop = g.movie ? (windowFrame.map { $0.intersection(g.selection) } ?? g.selection) : g.selection
+        let r = crop.offsetBy(dx:-g.limit.minX,dy:-g.limit.minY)
         let valid = !r.isNull && r.width >= 6 && r.height >= 6
         let shade = NSBezierPath(rect: bounds)
         if valid { shade.appendRectSafe(r) }
@@ -47,8 +54,9 @@ final class GuideView: NSView {
         accent.setStroke()
         cross.lineWidth = 1.5
         cross.stroke()
-        let hint = g.movie ? tr("录屏","Record") : (g.locked ? tr("截图","Screenshot") : tr("截图  ·  继续按住录屏","Screenshot  ·  Hold for video"))
-        let end = g.movie ? tr("录屏","Record") : tr("截图","Screenshot")
+        let videoLabel = windowFrame == nil ? tr("录屏","Record") : tr("窗口录屏","Window")
+        let hint = g.movie ? videoLabel : (g.locked ? tr("截图","Screenshot") : tr("截图  ·  继续按住录屏","Screenshot  ·  Hold for video"))
+        let end = g.movie ? videoLabel : tr("截图","Screenshot")
         let label = valid ? "\(Int(r.width*scale)) × \(Int(r.height*scale))  ·  \(end)" : hint
         let attr: [NSAttributedString.Key:Any] = [.font:NSFont.systemFont(ofSize:13,weight:.medium), .foregroundColor:NSColor.white]
         let size = label.size(withAttributes:attr)
@@ -78,25 +86,39 @@ func floatingPanel(_ frame: CGRect, _ view: NSView) -> NSPanel {
     return panel
 }
 
+private final class RevealButton: NSButton {
+    override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
+    var destination:URL?
+    @objc func reveal() {
+        guard let destination else { return }
+        window?.orderOut(nil)
+        NSWorkspace.shared.activateFileViewerSelecting([destination])
+    }
+}
+
 final class Overlays {
     private var guide: NSPanel?
     private var toast: NSPanel?
-    func draw(_ gesture: HoldGesture, on screen: NSScreen) {
+    func draw(_ gesture: HoldGesture, on screen: NSScreen, frozen:CGImage? = nil, windowFrame:CGRect? = nil) {
         if let v = guide?.contentView as? GuideView {
+            v.windowFrame = windowFrame
+            v.frozen = frozen
             v.gesture = gesture
             v.needsDisplay = true
         } else {
             toast?.orderOut(nil)
             let v = GuideView(frame:NSRect(origin:.zero,size:screen.frame.size))
+            v.windowFrame = windowFrame
+            v.frozen = frozen
             v.gesture = gesture
             v.scale = screen.backingScaleFactor
             guide = floatingPanel(screen.frame,v)
         }
     }
     func hide() { guide?.orderOut(nil); guide = nil }
-    func message(_ s:String, on screen:NSScreen, duration:Double = 1.1) {
+    func message(_ s:String, on screen:NSScreen, duration:Double = 3.1, file:URL? = nil) {
         toast?.orderOut(nil)
-        let label = NSTextField(labelWithString:s)
+        let label = NSTextField(labelWithString:s + (file == nil ? "" : tr("    在访达中显示  ›","    Show in Finder  ›")))
         label.textColor = .white
         label.font = .systemFont(ofSize:14,weight:.medium)
         label.sizeToFit()
@@ -108,25 +130,96 @@ final class Overlays {
         v.layer?.cornerRadius = 12
         v.addSubview(label)
         toast = floatingPanel(f.offsetBy(dx:screen.frame.midX-f.width/2,dy:screen.visibleFrame.maxY-82),v)
+        if let file {
+            let button = RevealButton(frame:v.bounds)
+            button.title = ""
+            button.isBordered = false
+            button.isTransparent = true
+            button.destination = file
+            button.setAccessibilityLabel(label.stringValue)
+            button.toolTip = file.path
+            button.target = button
+            button.action = #selector(RevealButton.reveal)
+            v.addSubview(button)
+            toast?.ignoresMouseEvents = false
+        }
         DispatchQueue.main.asyncAfter(deadline:.now()+duration) { [weak panel = toast] in panel?.orderOut(nil) }
     }
 }
 
 enum ShotError: Error { case display, encode }
-func screenshot(_ r:CGRect, id: CGDirectDisplayID, scale:CGFloat) async throws -> Data {
+func freezeDisplay(_ size:CGSize, id: CGDirectDisplayID, scale:CGFloat) async throws -> CGImage {
     let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
     guard let display = content.displays.first(where: { $0.displayID == id }) else { throw ShotError.display }
     let ours = content.applications.filter { $0.processID == getpid() }
     let filter = SCContentFilter(display:display,excludingApplications:ours,exceptingWindows:[])
     let config = SCStreamConfiguration()
-    config.sourceRect = r
+    config.sourceRect = CGRect(origin:.zero,size:size)
     config.showsCursor = false
     config.capturesAudio = false
-    config.width = Int(r.width*scale)
-    config.height = Int(r.height*scale)
-    let image = try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
+    config.width = Int(size.width*scale)
+    config.height = Int(size.height*scale)
+    try Task.checkCancellation()
+    return try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
+}
+
+// Both the guide and saved PNG use the same immutable frame. Quartz and
+// CGImage cropping start in the upper left, even on a secondary display.
+func cropPNG(_ frame:CGImage, size:CGSize, region r:CGRect) throws -> Data {
+    guard !r.isEmpty, CGRect(origin:.zero,size:size).contains(r) else { throw ShotError.display }
+    let pixels = r.applying(CGAffineTransform(scaleX:CGFloat(frame.width)/size.width,y:CGFloat(frame.height)/size.height)).integral
+    guard let image = frame.cropping(to:pixels) else { throw ShotError.encode }
     let rep = NSBitmapImageRep(cgImage:image)
     rep.size = r.size
     guard let data = rep.representation(using:.png,properties:[:]) else { throw ShotError.encode }
     return data
+}
+
+enum ShotFile {
+    static var folder:URL {
+        FileManager.default.urls(for:.picturesDirectory,in:.userDomainMask)[0].appendingPathComponent("HoldShot",isDirectory:true)
+    }
+    static func save(_ data:Data,in directory:URL = folder,at date:Date = Date()) throws -> URL {
+        try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier:"en_US_POSIX")
+        fmt.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        let base = "HoldShot " + fmt.string(from:date)
+        var count = 1
+        while true {
+            let suffix = count == 1 ? "" : " (\(count))"
+            let url = directory.appendingPathComponent(base + suffix + ".png")
+            do {
+                try data.write(to:url,options:.withoutOverwriting)
+                return url
+            } catch CocoaError.fileWriteFileExists { count += 1 }
+        }
+    }
+}
+
+// Capture the window identity and frame once, before showing any guide.
+// WindowServer lists windows front-to-back. Never choose a new window at
+// countdown completion or silently substitute display capture.
+struct WindowTarget {
+    let id:CGWindowID
+    let owner:pid_t
+    let frame:CGRect
+
+    static func at(_ point:CGPoint) -> Self? {
+        let options:CGWindowListOption = [.optionOnScreenOnly,.excludeDesktopElements]
+        guard let entries = CGWindowListCopyWindowInfo(options,kCGNullWindowID) as? [[String:Any]] else { return nil }
+        for entry in entries {
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
+                  let id = entry[kCGWindowNumber as String] as? CGWindowID,
+                  let layer = entry[kCGWindowLayer as String] as? Int, layer == 0,
+                  let bounds = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation:bounds), frame.contains(point),
+                  (entry[kCGWindowAlpha as String] as? Double ?? 1) > 0 else { continue }
+            return Self(id:id,owner:pid,frame:frame)
+        }
+        return nil
+    }
+    func localRect(_ global:CGRect) -> CGRect {
+        global.intersection(frame).offsetBy(dx:-frame.minX,dy:-frame.minY)
+    }
 }

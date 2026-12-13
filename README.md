@@ -1,26 +1,37 @@
-# HoldShot
+<img src="docs/gesture.svg" width="100%" alt="HoldShot · 一键截图，一键录屏。按住 0.4 秒截图，1.2 秒录屏。">
 
-按下直接拖动选字，长按再拖动截图或录屏。鼠标左键和按下式触控板都可以用。
+# HoldShot · 一键截图，一键录屏
 
-Drag to select text. Hold and drag to capture a region or record a video. [English guide](README.en.md)
+**不用记快捷键，也不用先打开截图工具。** 用鼠标左键或触控板按住起点，看到绿色十字就拖动截图。想录视频？继续按到十字变红，再拖出录制区域。
 
 **[下载 Mac 版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-macOS-universal.zip) · [下载 Windows 版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-Windows11-x64.zip) · [发行说明与校验值](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest)**
 
-<img src="docs/zh.png" width="380" alt="中文版布局预览"> <img src="docs/en.png" width="380" alt="English layout preview">
-
-上图为 Windows 布局预览。Mac 沿用同一分组，另有权限设置和深色外观。默认中文，点左下角 **EN** 切换，点 **中文** 切回。应用会记住选择。
+[English guide](README.en.md) · macOS 15+ · Windows 11 x64 · MIT
 
 ## 怎么用
 
 | 操作 | 手势 | 结果 |
 | --- | --- | --- |
 | 选字 | 按下立即拖动 | 像平常一样选中文字 |
-| 截图 | 原地按住约 0.4 秒，出现绿色十字就拖动 | 松手复制到剪贴板，可直接粘贴。不会自动保存图片文件 |
+| 截图 | 原地按住约 0.4 秒，出现绿色十字就拖动 | 松手复制到剪贴板。Mac 同时保存 PNG，Windows 仅复制 |
 | 录屏 | 原地按住满 1.2 秒，出现红色十字再拖动 | 松手倒计时 3 秒，录完点浮条上的「停止」保存 MP4 |
 
 开始拖动后，截图不会变成录屏。想取消就拖回起点再松手。截图等待可改为 0.3、0.4、0.5 或 0.7 秒。框选请在同一显示器内完成。
 
 **系统声音和麦克风** 默认关闭，关闭时只录画面。打开后会一起录入系统声音和默认麦克风，请留意其他应用播放的声音。录制前检查麦克风权限和音频设备。点「录屏文件夹」可以直接找到视频。
+
+## Mac · 定格画面与锁定窗口
+
+| 想做什么 | 怎么操作 |
+| --- | --- |
+| 截下转瞬即逝的画面 | 等绿色十字出现，画面已经定格。框选期间滚动网页或切换窗口，保存的仍是定格时的内容。 |
+| 一边录窗口，一边看其他资料 | 选「锁定窗口」，从要录的窗口内按住并框选。录制会跟随这个窗口，后来盖上去的其他窗口不会进入视频。 |
+| 录制多个 App 之间的操作 | 选「屏幕区域」，录下这个位置实际显示的内容，包括后来覆盖上来的窗口。 |
+| 立刻找到刚保存的文件 | 点击屏幕上方的保存提示，访达会选中对应文件。截图提示停留 3.5 秒，录屏提示停留 5.6 秒。 |
+
+锁定的是窗口，不是网页元素。原窗口内的滚动、切换标签页和内容更新仍会录入。需要保留当前画面时请用截图。录屏请保持原窗口打开，不要最小化。系统声音也可能包含其他应用的播放内容。
+
+截图位于 `~/Pictures/HoldShot`，视频位于 `~/Movies/HoldShot`。错过提示时，可以从菜单栏取景框图标打开这两个文件夹。
 
 ### Mac 录屏浮条
 
@@ -28,6 +39,15 @@ Drag to select text. Hold and drag to capture a region or record a video. [Engli
 - 点击齿轮返回主窗口。录制中可以从主窗口、菜单栏或浮条停止。等保存完成再打开 MP4，切换只影响后面的片段。
 - 录制时开启声音会写入本地临时音频，结束后将两路音频混合到同一条 AAC 音轨，再清理临时文件。混合期间需要额外的可用磁盘空间。
 - Windows 2.1.0 请在录屏前决定是否收音。
+
+<details>
+<summary>查看中英文界面预览</summary>
+
+<img src="docs/zh.png" width="380" alt="中文版布局预览"> <img src="docs/en.png" width="380" alt="English layout preview">
+
+上图为 Windows 布局预览。Mac 沿用同一分组，另有权限设置和深色外观。默认中文，点左下角 **EN** 切换，点 **中文** 切回。应用会记住选择。
+
+</details>
 
 ## 安装
 
@@ -40,6 +60,6 @@ Mac 版使用本地临时签名，未做 Apple 开发者公证。Windows 版没�
 
 ## 隐私与源码
 
-应用在启用手势时处理鼠标按下、拖动与松开事件。截图写入系统剪贴板，视频保存到本机。应用不上传截图、视频或音频，不含遥测。系统剪贴板同步或云盘同步取决于你的设备设置。
+应用在启用手势时处理鼠标按下、拖动与松开事件。截图写入系统剪贴板，Mac 同时保存选区图片。未裁剪的定格画面仅用于内存中的预览和裁剪。视频保存到本机。应用不上传截图、视频或音频，不含遥测。系统剪贴板同步或云盘同步取决于你的设备设置。
 
 [构建与测试](BUILD.md) · [MIT 许可](LICENSE)

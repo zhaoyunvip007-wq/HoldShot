@@ -14,6 +14,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
     private let settingsButton = NSButton()
     private var countdownID = UUID()
     private var region = CGRect.zero
+    private var target:WindowTarget?
     private var filter:SCContentFilter?
     private var live:LiveAudio?
     private var audioOrigin:Double = 0
@@ -116,7 +117,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
         case .saving, .checking: return tr("正在保存…","Saving…")
         }
     }
-    func begin(_ rect:CGRect,on screen:NSScreen) {
+    func begin(_ rect:CGRect,on screen:NSScreen,target:WindowTarget? = nil) {
         guard !active && !switching else { return }
         guard rect.width >= 32,rect.height >= 32 else {
             toast.message(tr("录屏范围太小，请框选更大的区域","Select a larger area"),on:screen,duration:2.4); return
@@ -125,6 +126,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
             toast.message(tr("麦克风不可用，请在设置中检查权限或关闭录音","Microphone unavailable. Check access or turn audio off."),on:screen,duration:4)
             return
         }
+        self.target = target
         region = rect
         sourceScreen = screen
         missingAudio = false
@@ -198,14 +200,34 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
     }
     @MainActor private func start(_ rect:CGRect,_ screen:NSScreen,_ id:UUID) async {
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
+            let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:target == nil)
             guard token == id, phase == .preparing else { return }
             guard let display = content.displays.first(where: { $0.displayID == screen.displayID }),
                   rect.maxX <= CGFloat(display.width), rect.maxY <= CGFloat(display.height) else { throw ShotError.display }
             let ownApps = content.applications.filter { $0.processID == getpid() }
-            let filter = SCContentFilter(display:display,excludingApplications:ownApps,exceptingWindows:[])
-            self.filter = filter
-            let config = MovieFile.configuration(rect,scale:screen.backingScaleFactor,audio:false)
+            let entireDisplay = SCContentFilter(display:display,excludingApplications:ownApps,exceptingWindows:[])
+            // System audio still uses the display filter. Its stream has no video output.
+            self.filter = entireDisplay
+            let filter:SCContentFilter
+            let config:SCStreamConfiguration
+            if let target {
+                let global = rect.offsetBy(dx:screen.quartz.minX,dy:screen.quartz.minY)
+                let crop = target.localRect(global)
+                guard let window = content.windows.first(where:{
+                    $0.windowID == target.id && $0.owningApplication?.processID == target.owner
+                }), CGRect(origin:.zero,size:window.frame.size).contains(crop) else {
+                    reset(tr("原窗口已关闭或变小，请重新框选","Window closed or resized. Select again."))
+                    return
+                }
+                filter = SCContentFilter(desktopIndependentWindow:window)
+                config = MovieFile.configuration(crop,scale:screen.backingScaleFactor,audio:false)
+                config.ignoreShadowsSingleWindow = true
+                config.includeChildWindows = false
+                config.showsCursor = false
+            } else {
+                filter = entireDisplay
+                config = MovieFile.configuration(rect,scale:screen.backingScaleFactor,audio:false)
+            }
             let file = try MovieFile.newURL()
             let out = SCRecordingOutput(configuration:MovieFile.output(file),delegate:self)
             let stream = SCStream(filter:filter,configuration:config,delegate:self)
@@ -216,7 +238,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
             audioOrigin = LiveAudio.now
             preRoll = 0
             if audio {
-                let ok = await startSound(filter)
+                let ok = await startSound(entireDisplay)
                 if !ok { audio = false; audioFailed?() }
             }
             if stopPending {
@@ -307,15 +329,15 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
                 if !self.clips.isEmpty { try await MovieFile.attach(self.clips,to:url) }
                 try await MovieFile.finish(url,audio:!self.clips.isEmpty)
                 if self.missingAudio {
-                    self.reset(tr("已保存，部分声音缺失，请检查音频设备","Saved with missing audio. Check devices."))
+                    self.reset(tr("已保存，部分声音缺失，请检查音频设备","Saved with missing audio. Check devices."),file:url)
                     return
                 }
                 guard self.token == id else { return }
-                self.reset(tr("✓  已保存","✓  Saved") + "  ·  " + url.lastPathComponent)
+                self.reset(tr("✓  已保存","✓  Saved") + "  ·  " + url.lastPathComponent,file:url)
             } catch MovieFile.FileProblem.audio {
-                self.reset(tr("视频已保存，但没有检测到音轨，请检查声音权限","Video saved without audio. Check permissions."))
+                self.reset(tr("视频已保存，但没有检测到音轨，请检查声音权限","Video saved without audio. Check permissions."),file:url)
             } catch {
-                self.reset(tr("视频检查未通过，请打开录屏文件夹检查原文件","Check the original video in Movies / HoldShot"))
+                self.reset(tr("视频检查未通过，请打开录屏文件夹检查原文件","Check the original video in Movies / HoldShot"),file:url)
             }
         }
     }
@@ -349,7 +371,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
             self.reset(title + "  ·  " + String(error.localizedDescription.prefix(50)))
         }
     }
-    private func reset(_ message:String) {
+    private func reset(_ message:String,file:URL? = nil) {
         token = UUID()
         for clip in clips { try? FileManager.default.removeItem(at:clip.url) }
         clips = []
@@ -357,11 +379,12 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
         shutdown = nil
         switching = false
         filter = nil
+        target = nil
         timer?.invalidate()
         timer = nil
         hud?.orderOut(nil)
         hud = nil
-        if let screen = sourceScreen { toast.message(message,on:screen,duration:3.6) }
+        if let screen = sourceScreen { toast.message(message,on:screen,duration:file == nil ? 3.6 : 5.6,file:file) }
         stream = nil
         output = nil
         url = nil

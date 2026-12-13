@@ -8,6 +8,9 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     @Published var english = UserDefaults.standard.bool(forKey:"english") {
         didSet { UserDefaults.standard.set(english,forKey:"english"); updateIcon() }
     }
+    @Published var lockWindow = UserDefaults.standard.object(forKey:"lockWindow") as? Bool ?? true {
+        didSet { pointer.lockWindow = lockWindow; UserDefaults.standard.set(lockWindow,forKey:"lockWindow") }
+    }
     @Published var page = 0
     @Published var access = false
     @Published var screen = false
@@ -34,6 +37,10 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     var stopLabel:String { recorder.menuTitle }
     var canStop:Bool { phase == .countdown || phase == .capturing || phase == .preparing }
     @objc func stopMovie() { recorder.stop() }
+    @objc func openShots() {
+        try? FileManager.default.createDirectory(at:ShotFile.folder,withIntermediateDirectories:true)
+        NSWorkspace.shared.open(ShotFile.folder)
+    }
     @objc func openFolder() {
         try? FileManager.default.createDirectory(at:MovieFile.folder,withIntermediateDirectories:true)
         NSWorkspace.shared.open(MovieFile.folder)
@@ -100,6 +107,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         item.menu = NSMenu()
         item.menu?.delegate = self
         pointer.recorder = recorder
+        pointer.lockWindow = lockWindow
         recorder.audio = sound
         recorder.requestAudio = { [weak self] in self?.toggleSound() }
         recorder.openSettings = { [weak self] in self?.show() }
@@ -184,6 +192,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         add(english ? "简体中文" : "English",active ? nil : #selector(language))
         add(tr("同时录制系统声音和麦克风","System audio and microphone"), canChangeAudio ? #selector(toggleSound) : nil)
         menu.items.last?.state = sound ? .on : .off
+        add(tr("打开截图文件夹","Open screenshots"),#selector(openShots))
         add(tr("打开录屏文件夹","Open recordings"),#selector(openFolder))
         if access && screen && !active {
             add(paused ? tr("恢复手势","Resume") : tr("暂停手势","Pause"),#selector(toggle))

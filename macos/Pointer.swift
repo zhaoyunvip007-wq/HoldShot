@@ -18,6 +18,44 @@ final class Pointer {
     private var timer: DispatchWorkItem?
     private var movieTimer: DispatchWorkItem?
     private var busy = false
+    var lockWindow = true
+    private var target:WindowTarget?
+    private var targetResolved = false
+    private var snapshot:Task<CGImage,Error>?
+    private var frozen:CGImage?
+    private var generation = UUID()
+
+    // No reading the screen for ordinary presses. The first green crosshair
+    // appears only after its backing frame has been captured.
+    private func drawGuide(on screen:NSScreen) {
+        if lockWindow && !targetResolved {
+            targetResolved = true
+            target = WindowTarget.at(gesture.start)
+        }
+        if gesture.movie {
+            snapshot?.cancel()
+            snapshot = nil
+            frozen = nil
+            overlay.draw(gesture,on:screen,windowFrame:target?.frame)
+            return
+        }
+        if let frozen { overlay.draw(gesture,on:screen,frozen:frozen); return }
+        guard snapshot == nil else { return }
+        let size = screen.quartz.size, id = screen.displayID, scale = screen.backingScaleFactor
+        let ticket = generation
+        let frame = Task { try await freezeDisplay(size,id:id,scale:scale) }
+        snapshot = frame
+        Task { @MainActor [weak self] in
+            let result = await frame.result
+            guard let self, self.generation == ticket, !self.gesture.movie else { return }
+            if case .success(let image) = result {
+                self.frozen = image
+                self.overlay.draw(self.gesture,on:screen,frozen:image)
+            } else {
+                self.overlay.message(tr("无法定格画面，请检查录屏权限","Cannot freeze screen. Check screen access."),on:screen)
+            }
+        }
+    }
     private let overlay = Overlays()
     var running:Bool { if let tap { return CGEvent.tapIsEnabled(tap:tap) }; return false }
 
@@ -41,6 +79,12 @@ final class Pointer {
         source = nil
     }
     private func reset() {
+        target = nil
+        targetResolved = false
+        generation = UUID()
+        snapshot?.cancel()
+        snapshot = nil
+        frozen = nil
         gesture = HoldGesture()
         timer?.cancel()
         timer = nil
@@ -56,7 +100,7 @@ final class Pointer {
                 guard let self, let screen = self.monitor, !self.gesture.locked else { return }
                 guard CGEventSource.buttonState(.hidSystemState,button:.left) || CGEventSource.buttonState(.combinedSessionState,button:.left) else { self.reset(); return }
                 if self.gesture.tick(DispatchTime.now().uptimeNanoseconds) == .show {
-                    self.overlay.draw(self.gesture,on:screen)
+                    self.drawGuide(on:screen)
                 }
             }
             DispatchQueue.main.asyncAfter(deadline:.now()+seconds,execute:w)
@@ -74,6 +118,7 @@ final class Pointer {
         if type == .leftMouseDown {
             reset()
             guard !busy, !recorder.active,
+                  !NSApp.windows.contains(where:{ $0.isVisible && $0.level == .screenSaver && !$0.ignoresMouseEvents && $0.frame.contains(NSEvent.mouseLocation) }),
                   event.flags.intersection([.maskCommand,.maskControl,.maskAlternate,.maskShift]).isEmpty,
                   event.getIntegerValueField(.mouseEventClickState) == 1,
                   let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(),
@@ -99,30 +144,50 @@ final class Pointer {
             down.tapPostEvent(proxy)
             reset()
             return true
-        case .show, .update: overlay.draw(gesture,on:screen)
+        case .show, .update: drawGuide(on:screen)
         case .cancel: reset()
         case .record(let rect):
-            let region = rect.offsetBy(dx:-gesture.limit.minX,dy:-gesture.limit.minY)
+            let source = lockWindow ? target : nil
+            let selected = source.map { rect.intersection($0.frame) } ?? rect
+            let region = selected.offsetBy(dx:-gesture.limit.minX,dy:-gesture.limit.minY)
             reset()
-            recorder.begin(region,on:screen)
+            guard !lockWindow || source != nil else {
+                overlay.message(tr("未找到窗口，请在窗口内开始或切换到屏幕区域","Start inside a window or select Screen mode"),on:screen)
+                return false
+            }
+            recorder.begin(region,on:screen,target:source)
         case .capture(let rect):
             let region = rect.offsetBy(dx:-gesture.limit.minX,dy:-gesture.limit.minY)
+            // Transfer ownership to the copy operation. Never recapture the
+            // desktop on mouse-up, even when the original frame is still in flight.
+            let frame = snapshot
+            snapshot = nil
             reset()
-            copyImage(region,screen)
+            if let frame { copyImage(region,screen,frame) }
+            else { overlay.message(tr("等绿色十字出现后再拖动","Wait for the green crosshair"),on:screen) }
         }
         return false
     }
-    private func copyImage(_ region:CGRect,_ screen:NSScreen) {
+    private func copyImage(_ region:CGRect,_ screen:NSScreen,_ frame:Task<CGImage,Error>) {
         busy = true
-        let id = screen.displayID, scale = screen.backingScaleFactor
+        let size = screen.quartz.size
         Task { @MainActor in
             defer { self.busy = false }
             do {
-                let data = try await screenshot(region,id:id,scale:scale)
+                let image = try await frame.value
+                let data = try await Task.detached(priority:.userInitiated) {
+                    try cropPNG(image,size:size,region:region)
+                }.value
                 let pb = NSPasteboard.general
                 pb.clearContents()
-                guard pb.setData(data,forType:.png) else { throw ShotError.encode }
-                self.overlay.message(tr("✓  已复制","✓  Copied"),on:screen)
+                let copied = pb.setData(data,forType:.png)
+                do {
+                    let url = try ShotFile.save(data)
+                    let title = copied ? tr("已复制并保存","Copied & saved") : tr("已保存，复制失败","Saved, copy failed")
+                    self.overlay.message(title + "  ·  " + url.lastPathComponent,on:screen,duration:3.5,file:url)
+                } catch {
+                    self.overlay.message(copied ? tr("已复制，图片保存失败","Copied, but could not save PNG") : tr("图片复制和保存失败","Could not copy or save PNG"),on:screen,duration:4)
+                }
             } catch {
                 self.overlay.message(tr("截图失败，请检查录屏权限并重新打开 HoldShot","Check screen access and reopen HoldShot"),on:screen,duration:3.5)
             }

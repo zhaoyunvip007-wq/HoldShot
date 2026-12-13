@@ -28,7 +28,15 @@ struct SettingsView: View {
                     }.pickerStyle(.segmented).tint(.blue).labelsHidden().frame(width:model.english ? 206 : 238).id(model.english).disabled(model.active)
                 }
                 rule
-                row("record.circle",.red,tr("录屏","Record")) { Text(tr("1.2 秒","1.2 s")).foregroundStyle(.secondary) }
+                row("record.circle",.red,tr("录屏","Record")) {
+                    Picker(tr("录屏方式","Record mode"),selection:$model.lockWindow) {
+                        Text(tr("锁定窗口","Window")).tag(true)
+                        Text(tr("屏幕区域","Screen")).tag(false)
+                    }.pickerStyle(.segmented).labelsHidden().tint(.blue).frame(width:180)
+                        .id(model.english).disabled(model.active)
+                        .help(tr("锁定起点所在窗口，或录制屏幕上可见的区域","Lock the original window, or record a visible screen region"))
+                    Text(tr("1.2 秒","1.2 s")).foregroundStyle(.secondary)
+                }
             }
             card {
                 row("waveform",.purple,tr("系统声音和麦克风","System audio & mic")) {
@@ -93,7 +101,7 @@ struct SettingsView: View {
             Divider()
             hint(tr("取消","Cancel"),tr("拖回起点松手，或在倒计时内取消。","Drag back or cancel the countdown."))
             Divider()
-            hint(tr("设置","Settings"),tr("收起后，点菜单栏的取景框图标。","Click the viewfinder in the menu bar."))
+            hint(tr("查找文件","Find file"),tr("点击保存提示，在访达中定位文件。","Click a save banner to reveal the file."))
         }
     }
     var body: some View {

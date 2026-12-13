@@ -1,4 +1,6 @@
-# HoldShot
+# HoldShot · Hold and drag to capture or record
+
+No keyboard shortcuts. Drag immediately to select text, hold for 0.4 seconds to copy an image, or wait 1.2 seconds to record.
 
 [简体中文](README.md) · [Download for Mac](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-macOS-universal.zip) · [Download for Windows](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-Windows11-x64.zip)
 
@@ -12,6 +14,12 @@ Click **EN** in the lower left to switch from Simplified Chinese to English. The
 - **Cancel** by dragging back to the starting point or cancelling during the countdown.
 
 Audio is off by default. Enable **System audio & mic** before recording to mix system playback with your default microphone. Check microphone access and device availability first. Playback from other apps may be included.
+
+### Freeze a screenshot or lock a window on Mac
+
+The green crosshair appears on a frozen frame. The PNG comes from that frame even if you scroll or switch apps while selecting. A copy is saved in `~/Pictures/HoldShot`. Click the confirmation banner to select the exact PNG or MP4 in Finder. The banner stays for 3.5 seconds after screenshots and 5.6 seconds after recordings.
+
+**Window** captures the selected part of the original window even if another window covers it. Keep the window open and unminimized. Scrolling or changing tabs inside it still changes the video. **Screen** captures everything visible in a fixed display region. System audio can include other apps in either mode. Windows 2.1.0 uses display regions and copies screenshots to the clipboard only.
 
 ### Mac recording controls
 
