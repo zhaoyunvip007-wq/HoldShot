@@ -15,12 +15,11 @@ Click **EN** in the lower left to switch from Simplified Chinese to English. The
 
 Audio is off by default. Enable **System audio & mic** to mix system playback with your default microphone. Check microphone access and device availability first. Playback from other apps may be included.
 
-### No green crosshair on Windows?
+### Windows · Capture local images and other apps
 
-Capture any visible region, including photos, charts or borders. To start a hold, use an ordinary window outside the taskbar, menus and HoldShot.
+Hold the left button still in Photos, Explorer, documents or a browser until the green crosshair appears, then drag. You can start on the desktop, a menu or a window edge and span several windows on one display. Window locking affects recordings only.
 
-- Click **Capture** in the main window or **Capture region** in the tray menu. Drag on the frozen display, then release to copy and save. Right-click or press Esc to cancel. This works independently of hold gestures.
-- Check for **2.3.1** and **Enabled**. **Hide** keeps gestures running. **Quit** exits the app. Quit any older copy from the tray before upgrading.
+**Hide** keeps gestures running. **Quit** exits the app. Quit the older copy from the tray before upgrading. Check for **2.3.2** and **Enabled**. HoldShot controls, modifier clicks, secure desktops and protected content are outside normal capture.
 
 ### Freeze a screenshot or lock a window
 

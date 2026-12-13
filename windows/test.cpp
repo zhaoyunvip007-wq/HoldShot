@@ -45,6 +45,26 @@ int main(){
     assert(!health.check(60,60,true));
     assert(health.check(70,70,true));
     assert(!health.check(70,70,true));
+    // Resume and shell restart should wait for gestures to finish.
+    health.reconnect=true;
+    assert(!health.check(70,70,false));
+    assert(!health.check(70,70,true,true));
+    assert(health.check(70,70,true));
+    assert(!health.check(70,70,true));
+    assert(!health.check(80,70,true,true));
+    assert(health.check(90,70,true,true));
+
+    for(int ms:{300,400,500,700}){
+        Gesture input;
+        assert(!input.begin(45,20,100,ms,10,true,false));
+        assert(!input.begin(45,20,100,ms,10,false,true));
+        assert(!input.pending);
+        assert(input.begin(-300,20,100,ms,10,false,false));
+        assert(input.tick(100+ms)==Gesture::photo);
+        assert(input.move(-410,80,140+ms,true)==Gesture::photo);
+        assert(input.begin(45,20,2000,ms,10,false,false));
+        assert(input.move(66,55,2010)==Gesture::replay);
+    }
     uint8_t rgb[16]={},yuv[6]={};nv12(rgb,yuv,2,2);
     assert(yuv[0]==16&&yuv[4]==128&&yuv[5]==128);
     std::fill(rgb,rgb+16,255);nv12(rgb,yuv,2,2);assert(yuv[3]==235);

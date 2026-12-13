@@ -13,6 +13,13 @@ struct Gesture {
     uint32_t origin=0;
     bool pending=false,locked=false;
     Result mode=pass;
+    // Window classes and recording targets are deliberately not inputs.
+    // A screenshot needs only a position on the interactive desktop.
+    bool begin(int a,int b,uint32_t t,int d,int slop,bool modified,bool ownControl) {
+        if(modified||ownControl)return false;
+        start(a,b,t,d,slop);
+        return true;
+    }
     void start(int a,int b,uint32_t t,int d,int slop) {
         x=a;y=b;origin=t;delay=d;threshold=slop;pending=true;locked=false;mode=held;
     }
@@ -49,17 +56,23 @@ inline int holdSlop(int dpi){return std::clamp((10*dpi+48)/96,8,30);}
 // A stalled GUI thread can lose its low-level hook. Only retry after two
 // idle checks with actual cursor movement but no mouse callbacks.
 struct MouseHealth {
+    bool reconnect=false;
+    bool refresh(bool safe){
+        if(!safe||!reconnect)return false;
+        reconnect=false;
+        return true;
+    }
     bool sampled=false,seen=false;
     int x=0,y=0,misses=0;
-    bool check(int px,int py,bool idle){
+    bool check(int px,int py,bool idle,bool pending=false){
         bool moved=sampled&&(x!=px||y!=py);
         x=px;y=py;sampled=true;
         if(seen||!idle)misses=0;
         else if(moved)++misses;
         seen=false;
-        if(misses<2)return false;
-        misses=0;
-        return true;
+        // A lost hook may leave a pending drag with no button-up.
+        if(misses>=2){misses=0;reconnect=false;return true;}
+        return refresh(idle&&!pending);
     }
 };
 inline int even(int dim,double factor){return max(2,int(dim*factor/2)*2);}

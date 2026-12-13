@@ -23,7 +23,6 @@ int main(){
         assert(allowedControl(AudioSwitch,s)==(!s.saving&&!s.help));
         for(int id:{WindowMode,RegionMode})assert(allowedControl(id,s)==(!s.busy&&!s.help));
         assert(visibleControl(Lang,s)==!s.busy);
-        assert(allowedControl(QuickShot,s)==(!s.busy&&!s.help));
         assert(visibleControl(OpenMovies,s)==!s.help);
         assert(allowedControl(DelayStart+indexForDelay(d),s)==(!s.busy&&!s.help));
         for(auto a:controls){s.hover=a.id;s.focus=a.id;scene(c,s);n++;}

@@ -10,7 +10,7 @@ struct ViewState {
     wstring status;
 };
 struct Hit {int id,x,y,w,h;const wchar_t *name;};
-constexpr int Help=201,MainToggle=202,DelayStart=210,AudioSwitch=214,OpenMovies=215,ExitApp=216,HideApp=217,Lang=218,WindowMode=219,RegionMode=220,QuickShot=221;
+constexpr int Help=201,MainToggle=202,DelayStart=210,AudioSwitch=214,OpenMovies=215,ExitApp=216,HideApp=217,Lang=218,WindowMode=219,RegionMode=220;
 constexpr int W=440,H=364;
 const Hit controls[]={
  {MainToggle,297,18,107,44,tr(L"手势",L"Gestures")},
@@ -24,13 +24,11 @@ const Hit controls[]={
  {OpenMovies,28,253,384,48,tr(L"打开录屏文件夹",L"Open recordings")},
  {Help,20,315,40,40,tr(L"使用帮助",L"Help")},
  {Lang,66,317,72,36,L"English"},
- {QuickShot,144,317,102,36,tr(L"框选截图",L"Capture")},
- {ExitApp,251,317,62,36,tr(L"退出",L"Quit")},
+ {ExitApp,226,317,82,36,tr(L"退出",L"Quit")},
  {HideApp,318,317,102,36,tr(L"收起到任务栏",L"Hide to tray")}};
 constexpr int indexForDelay(int ms){return ms==300?0:ms==400?1:ms==500?2:3;}
 inline bool visibleControl(int id,const ViewState& s){
     if(id==Lang)return !s.busy;
-    if(id==QuickShot)return !s.busy&&!s.help;
     return !s.help||id==Help||id==HideApp||id==MainToggle;
 }
 inline bool allowedControl(int id,const ViewState& s){
@@ -60,7 +58,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     box(0,0,W,H,0,paper);
     c.logo(18,14,50);
     txt(76,39,220,s.help?tr(L"手势帮助",L"Gestures"):L"HoldShot",22,ink,0,true);
-    if(!s.help)txt(192,41,72,L"2.3.1",12,muted);
+    if(!s.help)txt(192,41,72,L"2.3.2",12,muted);
     if(s.busy){
         box(302,23,100,32,16,0xFFE4E3);
         txt(302,39,100,s.saving?tr(L"保存中",L"Saving"):tr(L"停止录屏",L"Stop"),14,0xBF272D,1,true);
@@ -121,7 +119,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
         helpRow(146,tr(L"截图",L"Screenshot"),tr(L"按住 0.",L"Hold 0.")+std::to_wstring(s.delay/100)+tr(L" 秒，见绿色十字再拖动。",L" s, then drag on green."));
         helpRow(191,tr(L"录屏",L"Record"),tr(L"按住 1.2 秒，见红色十字再拖动。",L"Hold 1.2 s, then drag on red."));
         helpRow(236,tr(L"取消",L"Cancel"),tr(L"拖回起点松手，或在倒计时内点取消。",L"Drag back or cancel the countdown."));
-        helpRow(281,tr(L"框选截图",L"Capture"),tr(L"点「框选截图」后直接拖动，右键取消。",L"Drag to capture. Right-click to cancel."));
+        helpRow(281,tr(L"设置",L"Settings"),tr(L"收起后，点击任务栏右下角的应用图标。",L"Click the system tray icon."));
         for(int y:{124,169,214,259})line(38,y,402,y,1,divider);
     }
     box(26,322,27,27,13.5,0xDEE0E4);box(26,321,27,27,13.5,s.hover==Help?0xE3EAF5:white);
@@ -129,12 +127,8 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
         line(42,329,36,335,1.8,blue);line(36,335,42,341,1.8,blue);
     }else txt(26,335,27,L"?",16,muted,1,true);
     if(!s.help){
-        if(!s.busy){
-            box(144,318,102,33,16.5,s.down==QuickShot?0xB3DECB:s.hover==QuickShot?0xCCEBDC:0xDDF4EA);
-            txt(144,335,102,tr(L"框选截图",L"Capture"),14,0x006749,1,true);
-        }
-        box(251,319,62,33,16.5,0xDFE0E5);box(251,318,62,33,16.5,s.hover==ExitApp?0xE9EBEF:white);
-        txt(251,335,62,tr(L"退出",L"Quit"),14,ink,1);
+        box(226,319,82,33,16.5,0xDFE0E5);box(226,318,82,33,16.5,s.hover==ExitApp?0xE9EBEF:white);
+        txt(226,335,82,tr(L"退出",L"Quit"),14,ink,1);
     }
     box(318,318,102,33,16.5,s.down==HideApp?0x0058BE:s.hover==HideApp?0x006FE8:blue);
     txt(318,335,102,s.help?tr(L"返回",L"Back"):tr(L"收起",L"Hide"),14,white,1,true);
