@@ -66,3 +66,9 @@ The optional windows/preview.mm uses AppKit on a Mac to render the same layout a
 On Windows, compare the pasted screenshot with the PNG while the clock changes, then click each save banner to check Explorer selects the correct file. Cover a target window during recording and compare Window and Region mode. Switch audio on and off midway and check silent intervals. A fully muted recording should have video only. The encoder reserves an AAC track to allow mid-recording changes. If the MP4 layout is unsupported, an unused track remains silent.
 
 Use Practice.html to check text selection, screenshot paste, countdown cancellation, a muted MP4, and both languages after reopening. For an audio test, use a consenting speaker and a local audio source. Confirm both sources during playback. Test display scaling and moving the window between screens on each target computer.
+
+### Windows input regression checks
+
+Use a normal non-elevated browser with Practice.html. Check that dragging immediately selects text, a brief hold with a small amount of pointer drift freezes the page, and a longer hold without movement reaches video mode. Confirm that dragging after the green crosshair keeps screenshot mode even past 1.2 s. Hide the panel, sleep and resume, and repeat.
+
+Pause gestures and use Capture from the panel, then repeat from the tray. Test both drag directions, a negative-origin display, a tiny selection followed by a valid selection, right-click and Escape. Check the clipboard and the saved PNG for the same region. Run a second copy while an older build is open to check the version warning.

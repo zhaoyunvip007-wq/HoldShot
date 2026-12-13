@@ -5,6 +5,8 @@
 #include <vector>
 using std::min;
 using std::max;
+// Event timestamps are 32-bit millisecond counts. A late pointer event
+// must not move a timer-confirmed gesture backwards, even at rollover.
 struct Gesture {
     enum Result { pass, held, replay, photo, video, cancel };
     int x=0,y=0,threshold=5,delay=400;
@@ -18,7 +20,10 @@ struct Gesture {
         if(!pending) return pass;
         if(!locked) {
             uint32_t dt=now-origin;
-            mode=dt>=1200?video:dt>=uint32_t(delay)?photo:held;
+            if(dt<0x80000000u){
+                if(dt>=1200)mode=video;
+                else if(mode==held&&dt>=uint32_t(delay))mode=photo;
+            }
         }
         return mode;
     }
@@ -26,13 +31,35 @@ struct Gesture {
         if(!pending)return pass;
         tick(now);
         int w=std::abs(a-x),h=std::abs(b-y);
-        if(max(w,h)>=threshold)locked=true;
+        // The larger pre-hold tolerance should never force a longer
+        // drag to lock a screenshot once the green crosshair is visible.
+        int slop=mode==held?threshold:min(threshold,6);
+        if(max(w,h)>=slop)locked=true;
         if(mode==held && (up||locked)){pending=false;return replay;}
         if(up) {
             pending=false;
             if(w<6||h<6)return cancel;
         }
         return mode;
+    }
+};
+// Treat small finger shifts as jitter until the crosshair appears.
+inline int holdSlop(int dpi){return std::clamp((10*dpi+48)/96,8,30);}
+
+// A stalled GUI thread can lose its low-level hook. Only retry after two
+// idle checks with actual cursor movement but no mouse callbacks.
+struct MouseHealth {
+    bool sampled=false,seen=false;
+    int x=0,y=0,misses=0;
+    bool check(int px,int py,bool idle){
+        bool moved=sampled&&(x!=px||y!=py);
+        x=px;y=py;sampled=true;
+        if(seen||!idle)misses=0;
+        else if(moved)++misses;
+        seen=false;
+        if(misses<2)return false;
+        misses=0;
+        return true;
     }
 };
 inline int even(int dim,double factor){return max(2,int(dim*factor/2)*2);}

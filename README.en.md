@@ -15,6 +15,13 @@ Click **EN** in the lower left to switch from Simplified Chinese to English. The
 
 Audio is off by default. Enable **System audio & mic** to mix system playback with your default microphone. Check microphone access and device availability first. Playback from other apps may be included.
 
+### No green crosshair on Windows?
+
+Capture any visible region, including photos, charts or borders. To start a hold, use an ordinary window outside the taskbar, menus and HoldShot.
+
+- Click **Capture** in the main window or **Capture region** in the tray menu. Drag on the frozen display, then release to copy and save. Right-click or press Esc to cancel. This works independently of hold gestures.
+- Check for **2.3.1** and **Enabled**. **Hide** keeps gestures running. **Quit** exits the app. Quit any older copy from the tray before upgrading.
+
 ### Freeze a screenshot or lock a window
 
 The green crosshair appears on a frozen frame. The PNG comes from that frame even if you scroll or switch apps while selecting. Find screenshots in `~/Pictures/HoldShot` on Mac or HoldShot in Pictures on Windows. Click the confirmation banner to select the exact PNG or MP4 in Finder or Explorer. The banner stays for 3.5 seconds after screenshots and 5.6 seconds after recordings.

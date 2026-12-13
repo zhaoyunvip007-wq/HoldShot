@@ -77,6 +77,7 @@ void syncUI(){
         if(bool(GetWindowLongPtrW(b,GWL_STYLE)&WS_VISIBLE)!=on)ShowWindow(b,on?SW_SHOWNOACTIVATE:SW_HIDE);
         EnableWindow(b,allowedControl(a.id,ui));
     }
+    SetDlgItemTextW(win,QuickShot,tr(L"框选截图",L"Capture"));
     SetDlgItemTextW(win,WindowMode,tr(L"锁定窗口",L"Window"));
     SetDlgItemTextW(win,RegionMode,tr(L"屏幕区域",L"Region"));
     SetDlgItemTextW(win,Lang,english?L"简体中文":L"English");
