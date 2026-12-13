@@ -5,9 +5,95 @@ import ScreenCaptureKit
 // State and UI are confined to the main run loop. Delegate callbacks hop to it before accessing state.
 final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @unchecked Sendable {
     enum Phase { case idle, countdown, preparing, capturing, saving, checking }
-    private(set) var phase = Phase.idle { didSet { changed?() } }
+    private(set) var phase = Phase.idle { didSet { refreshButtons(); changed?() } }
     var active:Bool { phase != .idle }
-    var audio = false
+    var audio = false { didSet { refreshButtons() } }
+    var requestAudio:(()->Void)?
+    var openSettings:(()->Void)?
+    private let audioButton = NSButton()
+    private let settingsButton = NSButton()
+    private var countdownID = UUID()
+    private var region = CGRect.zero
+    private var filter:SCContentFilter?
+    private var live:LiveAudio?
+    private var audioOrigin:Double = 0
+    private var preRoll:Double = 0
+    private var clips:[AudioClip] = []
+    private var missingAudio = false
+    private var pendingAudio:Task<Void,Never>?
+    private(set) var switching = false { didSet { refreshButtons(); changed?() } }
+    var canChangeAudio:Bool { !switching && (phase == .idle || phase == .countdown || phase == .capturing) }
+    @objc private func toggleAudio() { if canChangeAudio { requestAudio?() } }
+    @objc private func settings() { openSettings?() }
+    private func refreshButtons() {
+        audioButton.title = switching ? "…" : audio ? tr("有声","Sound on") : tr("无声","Muted")
+        audioButton.toolTip = audio ? tr("关闭系统声音和麦克风","Mute system audio and microphone") : tr("开启系统声音和麦克风","Record system audio and microphone")
+        audioButton.image = NSImage(systemSymbolName:audio ? "speaker.wave.2.fill" : "speaker.slash.fill",accessibilityDescription:nil)
+        audioButton.imagePosition = .imageLeading
+        audioButton.bezelColor = audio ? .systemGreen : .darkGray
+        audioButton.isEnabled = canChangeAudio
+    }
+    func waitForPermission() {
+        if phase == .countdown {
+            countdownID = UUID()
+            label.stringValue = tr("等待麦克风授权","Mic access")
+        }
+        switching = true
+    }
+    func applyAudio(_ on:Bool, completion:@escaping (Bool)->Void) {
+        if phase == .capturing,let filter {
+            switching = true
+            let id = token
+            let now = LiveAudio.now
+            pendingAudio = Task { @MainActor in
+                let result:Bool
+                if on { result = await self.startSound(filter) }
+                else { await self.endSound(now); result = false }
+                guard self.token == id else { return }
+                self.audio = result
+                completion(result)
+                self.switching = false
+            }
+        } else {
+            audio = on
+            completion(on)
+            switching = false
+            if phase == .countdown { countdown() }
+        }
+    }
+    @MainActor private func startSound(_ filter:SCContentFilter) async -> Bool {
+        let session = LiveAudio(origin:audioOrigin)
+        session.interrupted = { [weak self, weak session] in
+            guard let self, let session, self.live === session, self.phase == .capturing else { return }
+            self.missingAudio = true
+            self.warn()
+            self.requestAudio?()
+        }
+        do {
+            try await session.start(filter)
+            live = session
+            return true
+        } catch {
+            let unused = await session.finish(at:LiveAudio.now)
+            for clip in unused { try? FileManager.default.removeItem(at:clip.url) }
+            warn()
+            return false
+        }
+    }
+    private func warn() {
+        if let screen = sourceScreen {
+            toast.message(tr("收音失败，请检查系统声音和麦克风","Check system audio and microphone"),on:screen,duration:4)
+        }
+    }
+    @MainActor private func endSound(_ now:Double) async {
+        guard let session = live else { return }
+        live = nil
+        let parts = await session.finish(at:now)
+        missingAudio = missingAudio || parts.count < 2
+        clips += parts.map { AudioClip(url:$0.url,offset:$0.offset-preRoll,length:$0.length,mic:$0.mic) }
+        preRoll = 0
+    }
+    var audioFailed:(()->Void)?
     var changed:(()->Void)?
     private var token = UUID()
     private var sourceScreen:NSScreen?
@@ -21,7 +107,6 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
     private var timer:Timer?
     private var startTime:TimeInterval = 0
     private var stopPending = false
-    private var audioTitle:String { audio ? tr("系统声音 + 麦克风","System + Mic") : tr("无声","Muted") }
     var menuTitle:String {
         switch phase {
         case .idle: return ""
@@ -32,7 +117,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
         }
     }
     func begin(_ rect:CGRect,on screen:NSScreen) {
-        guard !active else { return }
+        guard !active && !switching else { return }
         guard rect.width >= 32,rect.height >= 32 else {
             toast.message(tr("录屏范围太小，请框选更大的区域","Select a larger area"),on:screen,duration:2.4); return
         }
@@ -40,22 +125,30 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
             toast.message(tr("麦克风不可用，请在设置中检查权限或关闭录音","Microphone unavailable. Check access or turn audio off."),on:screen,duration:4)
             return
         }
+        region = rect
         sourceScreen = screen
+        missingAudio = false
         let id = UUID()
         token = id
         stopPending = false
         phase = .countdown
         let frame = NSRect(x:screen.frame.minX + rect.minX,y:screen.frame.maxY - rect.maxY,width:rect.width,height:rect.height)
         showHUD(on:screen,avoiding:frame)
-        label.stringValue = "●  3 s  ·  " + audioTitle
+        countdown()
+    }
+    private func countdown() {
+        guard let screen = sourceScreen else { return }
+        let id = token, rect = region, generation = UUID()
+        countdownID = generation
+        label.stringValue = "●  3 s"
         for i in 1...3 {
             DispatchQueue.main.asyncAfter(deadline:.now()+Double(i)) { [weak self] in
-                guard let self, self.token == id, self.phase == .countdown else { return }
+                guard let self, self.token == id, self.countdownID == generation, self.phase == .countdown else { return }
                 if i < 3 {
-                    self.label.stringValue = "●  \(3-i) s  ·  " + self.audioTitle
+                    self.label.stringValue = "●  \(3-i) s"
                 } else {
                     self.phase = .preparing
-                    self.label.stringValue = tr("●  正在启动  ·  ","●  Starting  ·  ") + self.audioTitle
+                    self.label.stringValue = tr("●  正在启动","●  Starting")
                     Task { @MainActor in await self.start(rect,screen,id) }
                 }
             }
@@ -66,10 +159,28 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
         v.wantsLayer = true
         v.layer?.backgroundColor = NSColor(srgbRed:0.15,green:0.09,blue:0.105,alpha:0.97).cgColor
         v.layer?.cornerRadius = 14
-        label.frame = NSRect(x:16,y:14,width:260,height:21)
+        label.frame = NSRect(x:16,y:14,width:120,height:21)
         label.textColor = .white
         label.font = .monospacedDigitSystemFont(ofSize:14,weight:.semibold)
         v.addSubview(label)
+        label.lineBreakMode = .byTruncatingTail
+        audioButton.frame = NSRect(x:132,y:8,width:102,height:32)
+        audioButton.bezelStyle = .rounded
+        audioButton.target = self
+        audioButton.action = #selector(toggleAudio)
+        audioButton.setAccessibilityIdentifier("audio")
+        v.addSubview(audioButton)
+        settingsButton.frame = NSRect(x:236,y:8,width:36,height:32)
+        settingsButton.image = NSImage(systemSymbolName:"gearshape",accessibilityDescription:tr("设置","Settings"))
+        settingsButton.title = ""
+        settingsButton.imagePosition = .imageOnly
+        settingsButton.isBordered = false
+        settingsButton.contentTintColor = .white
+        settingsButton.toolTip = tr("打开 HoldShot","Open HoldShot")
+        settingsButton.target = self
+        settingsButton.action = #selector(settings)
+        v.addSubview(settingsButton)
+        refreshButtons()
         button.bezelStyle = .rounded
         button.bezelColor = .systemRed
         button.frame = NSRect(x:274,y:8,width:84,height:32)
@@ -93,7 +204,8 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
                   rect.maxX <= CGFloat(display.width), rect.maxY <= CGFloat(display.height) else { throw ShotError.display }
             let ownApps = content.applications.filter { $0.processID == getpid() }
             let filter = SCContentFilter(display:display,excludingApplications:ownApps,exceptingWindows:[])
-            let config = MovieFile.configuration(rect,scale:screen.backingScaleFactor,audio:audio)
+            self.filter = filter
+            let config = MovieFile.configuration(rect,scale:screen.backingScaleFactor,audio:false)
             let file = try MovieFile.newURL()
             let out = SCRecordingOutput(configuration:MovieFile.output(file),delegate:self)
             let stream = SCStream(filter:filter,configuration:config,delegate:self)
@@ -101,6 +213,19 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
             self.output = out
             self.url = file
             try stream.addRecordingOutput(out)
+            audioOrigin = LiveAudio.now
+            preRoll = 0
+            if audio {
+                let ok = await startSound(filter)
+                if !ok { audio = false; audioFailed?() }
+            }
+            if stopPending {
+                await endSound(LiveAudio.now)
+                reset(tr("已取消录屏","Recording cancelled"))
+                return
+            }
+            if live != nil { preRoll = LiveAudio.now - audioOrigin }
+            audioOrigin = LiveAudio.now
             try await stream.startCapture()
             guard token == id, phase == .preparing else { return }
             if stopPending { finishCapture(); return }
@@ -121,7 +246,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
     private func updateLabel() {
         guard phase == .capturing else { return }
         let t = Int(ProcessInfo.processInfo.systemUptime-startTime)
-        label.stringValue = String(format:"🔴  %02d:%02d  ·  ",t/60,t%60) + audioTitle
+        label.stringValue = String(format:"🔴  %02d:%02d",t/60,t%60)
     }
     @objc func stop() {
         switch phase {
@@ -136,6 +261,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
     private func finishCapture() {
         guard let stream else { reset(tr("未能启动录屏","Recording failed")); return }
         timer?.invalidate()
+        stopSound()
         phase = .saving
         label.stringValue = tr("正在保存 MP4…","Saving MP4…")
         button.isEnabled = false
@@ -158,17 +284,32 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
             self.checkFile()
         }
     }
+    private var shutdown:Task<Void,Never>?
+    private func stopSound() {
+        guard shutdown == nil else { return }
+        let now = LiveAudio.now, pending = pendingAudio
+        shutdown = Task { @MainActor in
+            await pending?.value
+            await self.endSound(now)
+        }
+    }
     private func checkFile() {
         guard phase != .checking, let url else { return }
         timer?.invalidate()
+        stopSound()
         phase = .checking
         button.isEnabled = false
-        label.stringValue = tr("正在检查视频和声音…","Checking recording…")
+        label.stringValue = tr("正在保存…","Saving…")
         let id = token
-        let sound = audio
         Task { @MainActor in
             do {
-                try await MovieFile.finish(url,audio:sound)
+                await self.shutdown?.value
+                if !self.clips.isEmpty { try await MovieFile.attach(self.clips,to:url) }
+                try await MovieFile.finish(url,audio:!self.clips.isEmpty)
+                if self.missingAudio {
+                    self.reset(tr("已保存，部分声音缺失，请检查音频设备","Saved with missing audio. Check devices."))
+                    return
+                }
                 guard self.token == id else { return }
                 self.reset(tr("✓  已保存","✓  Saved") + "  ·  " + url.lastPathComponent)
             } catch MovieFile.FileProblem.audio {
@@ -187,6 +328,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
         DispatchQueue.main.async {
             guard self.stream === stream,self.phase != .checking else { return }
             if self.phase == .capturing || self.phase == .saving {
+                self.stopSound()
                 self.phase = .saving
                 self.button.isEnabled = false
                 self.label.stringValue = tr("录制中断，正在检查文件…","Interrupted. Checking file…")
@@ -198,10 +340,23 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
     }
     private func fail(_ title:String,_ error:Error) {
         stream?.stopCapture(completionHandler:{ _ in })
-        reset(title + "  ·  " + String(error.localizedDescription.prefix(50)))
+        phase = .checking
+        stopSound()
+        let id = token
+        Task { @MainActor in
+            await self.shutdown?.value
+            guard self.token == id else { return }
+            self.reset(title + "  ·  " + String(error.localizedDescription.prefix(50)))
+        }
     }
     private func reset(_ message:String) {
         token = UUID()
+        for clip in clips { try? FileManager.default.removeItem(at:clip.url) }
+        clips = []
+        pendingAudio = nil
+        shutdown = nil
+        switching = false
+        filter = nil
         timer?.invalidate()
         timer = nil
         hud?.orderOut(nil)

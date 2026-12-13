@@ -13,6 +13,12 @@ Click **EN** in the lower left to switch from Simplified Chinese to English. The
 
 Audio is off by default. Enable **System audio & mic** before recording to mix system playback with your default microphone. Check microphone access and device availability first. Playback from other apps may be included.
 
+### Mac recording controls
+
+During the countdown or while recording, click **Muted** to enable system audio and mic, or **Sound on** to mute both. HoldShot remembers your choice. Changes apply from that point forward. Grant microphone access when prompted. Click the gear to reopen the main window, or use the Dock icon.
+
+Wait for saving to finish before opening the MP4. HoldShot writes temporary local audio files, mixes the enabled intervals into a single AAC track, then removes the temporary files. Leave disk space for the final export. On Windows 2.1.0 choose audio before recording.
+
 ## Installation
 
 **macOS 15 or later, Apple silicon and Intel** — Unzip and move HoldShot.app to Applications. Click Set up and grant Accessibility and Screen & System Audio Recording under Privacy & Security. Relaunch when prompted. If a new build appears enabled but cannot capture, remove just its stale permission entry, add the installed app again and relaunch. Open settings from the viewfinder in the menu bar. Recordings go to `~/Movies/HoldShot`.

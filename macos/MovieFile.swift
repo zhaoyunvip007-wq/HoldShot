@@ -82,3 +82,62 @@ enum MovieFile {
         _ = try FileManager.default.replaceItemAt(url,withItemAt:tmp)
     }
 }
+
+extension MovieFile {
+    // Mix only enabled intervals, padding muted sections with silence. The final
+    // export copies the original H.264 video without another encoding pass.
+    static func attach(_ clips:[AudioClip],to url:URL) async throws {
+        guard !clips.isEmpty else { throw FileProblem.audio }
+        let video = AVURLAsset(url:url)
+        guard let picture = try await video.loadTracks(withMediaType:.video).first else { throw FileProblem.video }
+        let duration = try await video.load(.duration)
+        let mix = AVMutableComposition()
+        var params:[AVAudioMixInputParameters] = []
+        for mic in [false,true] {
+            guard let track = mix.addMutableTrack(withMediaType:.audio,preferredTrackID:kCMPersistentTrackID_Invalid) else { throw FileProblem.audio }
+            var tail = 0.0
+            for clip in clips.filter({ $0.mic == mic }).sorted(by: { $0.offset < $1.offset }) {
+                let asset = AVURLAsset(url:clip.url)
+                guard let source = try await asset.loadTracks(withMediaType:.audio).first else { throw FileProblem.audio }
+                let range = try await source.load(.timeRange)
+                let offset = max(0,tail,clip.offset)
+                let skip = offset - clip.offset
+                let length = min(range.duration.seconds-skip,clip.length-skip,duration.seconds-offset)
+                guard length > 0 else { continue }
+                let part = CMTimeRange(start:range.start + CMTime(seconds:skip,preferredTimescale:48000),
+                                       duration:CMTime(seconds:length,preferredTimescale:48000))
+                try track.insertTimeRange(part,of:source,at:CMTime(seconds:offset,preferredTimescale:48000))
+                tail = offset + length
+            }
+            if tail == 0 { mix.removeTrack(track); continue }
+            let p = AVMutableAudioMixInputParameters(track:track)
+            p.setVolume(0.7,at:.zero)
+            params.append(p)
+        }
+        guard !params.isEmpty,let audio = AVAssetExportSession(asset:mix,presetName:AVAssetExportPresetAppleM4A) else { throw FileProblem.audio }
+        let settings = AVMutableAudioMix()
+        settings.inputParameters = params
+        audio.audioMix = settings
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".m4a")
+        let out = url.deletingLastPathComponent().appendingPathComponent(".join-"+UUID().uuidString+".mp4")
+        defer { try? FileManager.default.removeItem(at:tmp); try? FileManager.default.removeItem(at:out) }
+        try await audio.export(to:tmp,as:.m4a)
+        let sound = AVURLAsset(url:tmp)
+        let result = AVMutableComposition()
+        guard let mixed = try await sound.loadTracks(withMediaType:.audio).first,
+              let v = result.addMutableTrack(withMediaType:.video,preferredTrackID:kCMPersistentTrackID_Invalid),
+              let a = result.addMutableTrack(withMediaType:.audio,preferredTrackID:kCMPersistentTrackID_Invalid) else { throw FileProblem.audio }
+        let videoRange = try await picture.load(.timeRange)
+        try v.insertTimeRange(videoRange,of:picture,at:videoRange.start)
+        let audioRange = try await mixed.load(.timeRange)
+        try a.insertTimeRange(audioRange,of:mixed,at:audioRange.start)
+        guard let mux = AVAssetExportSession(asset:result,presetName:AVAssetExportPresetPassthrough) else { throw FileProblem.export }
+        mux.timeRange = CMTimeRange(start:.zero,duration:duration)
+        try await mux.export(to:out,as:.mp4)
+        let check = AVURLAsset(url:out)
+        guard try await check.loadTracks(withMediaType:.video).count == 1,
+              try await check.loadTracks(withMediaType:.audio).count == 1,
+              try await check.load(.duration).seconds >= duration.seconds - 0.1 else { throw FileProblem.export }
+        _ = try FileManager.default.replaceItemAt(url,withItemAt:out)
+    }
+}

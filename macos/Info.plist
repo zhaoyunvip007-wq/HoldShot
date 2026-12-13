@@ -7,10 +7,10 @@
 <key>CFBundleExecutable</key><string>HoldShot</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.1.0</string>
-<key>CFBundleVersion</key><string>210</string>
+<key>CFBundleShortVersionString</key><string>2.2.0</string>
+<key>CFBundleVersion</key><string>220</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
-<key>LSUIElement</key><true/>
+
 <key>NSHighResolutionCapable</key><true/>
 <key>NSScreenCaptureUsageDescription</key><string>按手势截取图片或录制选定区域。只有打开声音开关时才同时录制系统声音和麦克风。</string>
 <key>NSMicrophoneUsageDescription</key><string>仅在开启「系统声音和麦克风」并开始录屏后，将麦克风与系统声音一起录入视频。</string>

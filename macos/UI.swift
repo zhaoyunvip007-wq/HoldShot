@@ -34,7 +34,7 @@ struct SettingsView: View {
                 row("waveform",.purple,tr("系统声音和麦克风","System audio & mic")) {
                     if model.denied { Button(tr("授权","Allow"),action:model.openMic).buttonStyle(.link) }
                     Toggle(tr("收音","Audio"),isOn:Binding(get:{model.sound},set:model.changeSound))
-                        .labelsHidden().disabled(model.active || model.requestingMic)
+                        .labelsHidden().disabled(!model.canChangeAudio)
                 }
                 rule
                 Button(action:model.openFolder) {

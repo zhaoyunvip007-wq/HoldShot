@@ -17,12 +17,26 @@ Additional tests use a logged-in graphical session. The HUD test starts and canc
 ```sh
 cd macos
 tmp=$(mktemp -d)
-swiftc Language.swift MovieFile.swift MovieTests.swift -o "$tmp/movie"
+swiftc Language.swift MovieFile.swift LiveAudio.swift MovieTests.swift -o "$tmp/movie"
 "$tmp/movie"
 swiftc Language.swift Gesture.swift Capture.swift PreviewTests.swift -o "$tmp/preview"
 "$tmp/preview"
-swiftc Language.swift Gesture.swift Capture.swift MovieFile.swift Recorder.swift HUDTests.swift -o "$tmp/hud"
+swiftc Language.swift Gesture.swift Capture.swift MovieFile.swift LiveAudio.swift Recorder.swift HUDTests.swift -o "$tmp/hud"
 "$tmp/hud"
+```
+
+### Audio timing regression test
+
+The following test needs FFmpeg and runs inside the macos directory. It creates disposable media in a temporary directory. The result should contain two tones from 1 to 2 seconds, only 880 Hz from 4 to 5 seconds, and silence elsewhere. The video should last six seconds.
+
+```sh
+tmp=$(mktemp -d)
+swiftc MovieFile.swift LiveAudio.swift AudioTests.swift -o "$tmp/check"
+ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30 -t 6 -c:v libx264 "$tmp/clip.mp4"
+for hz in 440 880; do
+  ffmpeg -v error -f lavfi -i "sine=frequency=$hz:sample_rate=48000" -t 1 -c:a aac "$tmp/$hz.m4a"
+done
+"$tmp/check" "$tmp/clip.mp4" "$tmp/440.m4a" "$tmp/880.m4a"
 ```
 
 ## Windows x64

@@ -25,11 +25,12 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     private var waitingForQuit = false
     @Published var phase = Recorder.Phase.idle
     @Published var sound = UserDefaults.standard.bool(forKey:"recordSound") {
-        didSet { recorder.audio = sound; UserDefaults.standard.set(sound,forKey:"recordSound") }
+        didSet { UserDefaults.standard.set(sound,forKey:"recordSound") }
     }
     @Published var requestingMic = false
     @Published var denied = false
     var active:Bool { phase != .idle }
+    var canChangeAudio:Bool { !requestingMic && recorder.canChangeAudio }
     var stopLabel:String { recorder.menuTitle }
     var canStop:Bool { phase == .countdown || phase == .capturing || phase == .preparing }
     @objc func stopMovie() { recorder.stop() }
@@ -39,27 +40,39 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     }
     @objc func toggleSound() { changeSound(!sound) }
     func changeSound(_ on:Bool) {
-        guard !active && !requestingMic else { return }
+        guard canChangeAudio else { return }
         denied = false
-        if !on { sound = false; return }
+        if !on { apply(false); return }
         switch AVCaptureDevice.authorizationStatus(for:.audio) {
-        case .authorized: sound = true
+        case .authorized: apply(true)
         case .notDetermined:
             requestingMic = true
+            recorder.waitForPermission()
             AVCaptureDevice.requestAccess(for:.audio) { [weak self] allowed in
                 DispatchQueue.main.async {
                     guard let self else { return }
                     self.requestingMic = false
-                    if !self.active { self.sound = allowed }
+                    self.apply(allowed)
                     self.denied = !allowed
                     if !allowed { self.show() }
                 }
             }
         default:
-            sound = false
+            apply(false)
             denied = true
             show()
             openMic()
+        }
+    }
+    private func apply(_ on:Bool) {
+        let ok = !on || AVCaptureDevice.default(for:.audio) != nil
+        recorder.applyAudio(on && ok) { [weak self] actual in self?.sound = actual }
+        if !ok {
+            show()
+            let alert = NSAlert()
+            alert.messageText = tr("未找到麦克风","Microphone unavailable")
+            alert.informativeText = tr("请连接麦克风后再开启声音。","Connect a microphone and try again.")
+            alert.beginSheetModal(for:window)
         }
     }
     func openMic() {
@@ -88,6 +101,9 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         item.menu?.delegate = self
         pointer.recorder = recorder
         recorder.audio = sound
+        recorder.requestAudio = { [weak self] in self?.toggleSound() }
+        recorder.openSettings = { [weak self] in self?.show() }
+        recorder.audioFailed = { [weak self] in self?.sound = false }
         recorder.changed = { [weak self] in
             guard let self else { return }
             self.phase = self.recorder.phase
@@ -108,9 +124,10 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = true
         window.setContentSize(NSSize(width:440,height:388))
+        window.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
         window.center()
         refresh()
-        if !running || CommandLine.arguments.contains("--settings") { show() }
+        show()
         Timer.scheduledTimer(withTimeInterval:1.5,repeats:true) { [weak self] _ in
             guard let self, self.window.isVisible, !self.running, !self.paused else { return }
             self.refresh()
@@ -140,6 +157,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         }
         running = pointer.running
         if !active && sound && AVCaptureDevice.authorizationStatus(for:.audio) != .authorized {
+            recorder.audio = false
             sound = false
             denied = true
         }
@@ -164,7 +182,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         if active { add(stopLabel,canStop ? #selector(stopMovie) : nil) }
         add(tr("手势与权限…","Settings…"),#selector(show))
         add(english ? "简体中文" : "English",active ? nil : #selector(language))
-        add(tr("同时录制系统声音和麦克风","System audio and microphone"), active || requestingMic ? nil : #selector(toggleSound))
+        add(tr("同时录制系统声音和麦克风","System audio and microphone"), canChangeAudio ? #selector(toggleSound) : nil)
         menu.items.last?.state = sound ? .on : .off
         add(tr("打开录屏文件夹","Open recordings"),#selector(openFolder))
         if access && screen && !active {
@@ -180,6 +198,9 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     @objc func quit() { NSApp.terminate(nil) }
     @objc func show() {
         refresh()
+        page = 0
+        NSApp.unhide(nil)
+        if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps:true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -222,7 +243,15 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     static func main() {
         let app = NSApplication.shared
         let delegate = Controller()
-        app.setActivationPolicy(.accessory)
+        app.setActivationPolicy(.regular)
+        let menu = NSMenu()
+        let root = menu.addItem(withTitle:"HoldShot",action:nil,keyEquivalent:"")
+        let appMenu = NSMenu(title:"HoldShot")
+        root.submenu = appMenu
+        let settings = appMenu.addItem(withTitle:"HoldShot…",action:#selector(Controller.show),keyEquivalent:",")
+        settings.target = delegate
+        appMenu.addItem(withTitle:tr("退出 HoldShot","Quit HoldShot"),action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        app.mainMenu = menu
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
