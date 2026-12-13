@@ -16,11 +16,12 @@ int main(){
         assert(u(a.x+a.w)<=u(W)&&u(a.y+a.h)<=u(H));
         for(auto b:controls)if(a.id!=b.id)assert(u(a.x+a.w)<=u(b.x)||u(b.x+b.w)<=u(a.x)||u(a.y+a.h)<=u(b.y)||u(b.y+b.h)<=u(a.y));
     }
-    for(int mask=0;mask<32;mask++)for(int d:{300,400,500,700}){
-        ViewState s;s.delay=d;s.busy=mask&1;s.saving=s.busy&&(mask&2);s.sound=mask&4;s.paused=mask&8;s.help=mask&16;s.status=L"00:05";
+    for(int mask=0;mask<64;mask++)for(int d:{300,400,500,700}){
+        ViewState s;s.lockWindow=mask&32;s.delay=d;s.busy=mask&1;s.saving=s.busy&&(mask&2);s.sound=mask&4;s.paused=mask&8;s.help=mask&16;s.status=L"00:05";
         assert(allowedControl(Help,s)&&allowedControl(HideApp,s));
         assert(allowedControl(MainToggle,s)==!s.saving);
-        assert(allowedControl(AudioSwitch,s)==(!s.busy&&!s.help));
+        assert(allowedControl(AudioSwitch,s)==(!s.saving&&!s.help));
+        for(int id:{WindowMode,RegionMode})assert(allowedControl(id,s)==(!s.busy&&!s.help));
         assert(visibleControl(Lang,s)==!s.busy);
         assert(visibleControl(OpenMovies,s)==!s.help);
         assert(allowedControl(DelayStart+indexForDelay(d),s)==(!s.busy&&!s.help));

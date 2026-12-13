@@ -13,28 +13,28 @@ Click **EN** in the lower left to switch from Simplified Chinese to English. The
 - **Record a region** by holding for 1.2 seconds until the crosshair turns red. Drag within one display and release. A three-second countdown precedes recording. Click Stop on the floating bar to save an MP4.
 - **Cancel** by dragging back to the starting point or cancelling during the countdown.
 
-Audio is off by default. Enable **System audio & mic** before recording to mix system playback with your default microphone. Check microphone access and device availability first. Playback from other apps may be included.
+Audio is off by default. Enable **System audio & mic** to mix system playback with your default microphone. Check microphone access and device availability first. Playback from other apps may be included.
 
-### Freeze a screenshot or lock a window on Mac
+### Freeze a screenshot or lock a window
 
-The green crosshair appears on a frozen frame. The PNG comes from that frame even if you scroll or switch apps while selecting. A copy is saved in `~/Pictures/HoldShot`. Click the confirmation banner to select the exact PNG or MP4 in Finder. The banner stays for 3.5 seconds after screenshots and 5.6 seconds after recordings.
+The green crosshair appears on a frozen frame. The PNG comes from that frame even if you scroll or switch apps while selecting. Find screenshots in `~/Pictures/HoldShot` on Mac or HoldShot in Pictures on Windows. Click the confirmation banner to select the exact PNG or MP4 in Finder or Explorer. The banner stays for 3.5 seconds after screenshots and 5.6 seconds after recordings.
 
-**Window** captures the selected part of the original window even if another window covers it. Keep the window open and unminimized. Scrolling or changing tabs inside it still changes the video. **Screen** captures everything visible in a fixed display region. System audio can include other apps in either mode. Windows 2.1.0 uses display regions and copies screenshots to the clipboard only.
+**Window** captures the selected part of the original window even if another window covers it. Keep the window open and unminimized. Scrolling or changing tabs inside it still changes the video. **Screen** (Windows **Region**) captures everything visible in a fixed display region. System audio can include other apps in either mode. On Windows, PrintWindow can return a blank or stale frame for hardware-accelerated or protected windows. Try Region mode and keep the content unobstructed.
 
-### Mac recording controls
+### Recording controls
 
-During the countdown or while recording, click **Muted** to enable system audio and mic, or **Sound on** to mute both. HoldShot remembers your choice. Changes apply from that point forward. Grant microphone access when prompted. Click the gear to reopen the main window, or use the Dock icon.
+During the countdown or while recording, click **Muted** to enable system audio and mic, or **Sound on** (Windows **Audio on**) to mute both. HoldShot remembers your choice. Changes apply from that point forward. Grant microphone access when prompted. Click the gear on Mac or Settings on Windows to reopen the main window.
 
-Wait for saving to finish before opening the MP4. HoldShot writes temporary local audio files, mixes the enabled intervals into a single AAC track, then removes the temporary files. Leave disk space for the final export. On Windows 2.1.0 choose audio before recording.
+Wait for saving to finish before opening the MP4. On Mac, HoldShot writes temporary local audio files, mixes the enabled intervals into a single AAC track, then removes the temporary files. Leave disk space for the final export. Windows switches to muted if either audio device cannot open.
 
 ## Installation
 
 **macOS 15 or later, Apple silicon and Intel** — Unzip and move HoldShot.app to Applications. Click Set up and grant Accessibility and Screen & System Audio Recording under Privacy & Security. Relaunch when prompted. If a new build appears enabled but cannot capture, remove just its stale permission entry, add the installed app again and relaunch. Open settings from the viewfinder in the menu bar. Recordings go to `~/Movies/HoldShot`.
 
-**Windows 11 x64, Intel and AMD** — Extract the entire archive locally and run HoldShot.exe. Click the tray icon to reopen settings. Recordings go to HoldShot in your Videos folder. Windows media components are required. The x64 build was cross-compiled and logic-tested. It has not yet been tested on a Windows PC.
+**Windows 11 x64, Intel and AMD** — Quit any older version in the tray. Extract the entire archive locally and run HoldShot.exe. Click the tray icon to reopen settings. Recordings go to HoldShot in your Videos folder. Windows media components are required. The x64 build was cross-compiled and logic-tested. It has not yet been tested on a Windows PC.
 
 Try the included Practice.html offline. The Mac build uses an ad hoc signature and is not notarized. The Windows executable is unsigned. The OS may warn or block launch. Verify the source and [release checksums](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest) or [build locally](BUILD.md).
 
-HoldShot processes mouse gestures while enabled. It writes images to the system clipboard and videos to disk, with no telemetry or uploads. Your own clipboard or file sync settings still apply.
+HoldShot processes mouse gestures while enabled. It writes images to the system clipboard and saves PNGs and videos to disk, with no telemetry or uploads. Your own clipboard or file sync settings still apply.
 
 [MIT License](LICENSE)

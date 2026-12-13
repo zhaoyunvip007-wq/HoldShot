@@ -5,7 +5,11 @@ const wchar_t *title=L"HoldShot",*cls=L"HoldShot.Win11.Control",*panel=L"HoldSho
 constexpr int AUDIO=101,PAUSE=102,FOLDER=103,QUIT=104,TRAY=105,STOP=108,SHOW=109;
 constexpr UINT Notify=WM_APP+1,Render=WM_APP+2,Take=WM_APP+3;
 HINSTANCE instance;
-HWND win,guide,bar,action,notice;
+HWND win,guide,bar,action,notice,audioButton,settingsButton;
+std::unique_ptr<Frame> frozen;
+Target target;
+bool lockWindow=true,freezeAttempted=false;
+wstring savedPath;
 HFONT normal;
 HICON icon;
 HHOOK hook;
@@ -42,16 +46,19 @@ void update(){
     wstring tip=wstring(title)+L"  ·  "+(busy?progress:paused?tr(L"已暂停",L"Paused"):sound?tr(L"有声录屏",L"Audio on"):tr(L"纯视频",L"Muted"));
     wcsncpy_s(tray.szTip,tip.c_str(),_TRUNCATE);Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
-void message(wstring s,int duration=2100){
-    toast=s;
-    int w=u(s.size()>10?360:184),h=u(42);
+void message(wstring s,int duration=2100,wstring file={}){
+    toast=s;savedPath=file;
+    auto style=GetWindowLongPtrW(notice,GWL_EXSTYLE);
+    SetWindowLongPtrW(notice,GWL_EXSTYLE,file.empty()?style|WS_EX_TRANSPARENT:style&~WS_EX_TRANSPARENT);
+    int w=u(s.size()>10?385:205),h=u(42);
     SetWindowRgn(notice,CreateRoundRectRgn(0,0,w+1,h+1,u(32),u(32)),FALSE);
     SetWindowPos(notice,HWND_TOPMOST,(screen.left+screen.right-w)/2,screen.top+u(72),w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     InvalidateRect(notice,nullptr,FALSE);SetTimer(win,7,duration,nullptr);
 }
 void soundChange(bool set){
-    if(state!=idle)return;
-    sound=set;save(L"audio",sound);update();
+    if(state==saving||state==snap)return;
+    sound=set;movie.sound=set;save(L"audio",sound);update();
+    SetWindowTextW(audioButton,sound?tr(L"有声",L"Audio on"):tr(L"无声",L"Muted"));
 }
 void clearGuide(){
     KillTimer(win,1);ShowWindow(guide,SW_HIDE);gesture.pending=false;dirty=false;
@@ -59,7 +66,7 @@ void clearGuide(){
 void stop(){
     if(state==wait3){KillTimer(win,2);ShowWindow(bar,SW_HIDE);state=idle;message(tr(L"已取消",L"Cancelled"));}
     else if(state==starting||state==recording){
-        movie.stop=true;state=saving;progress=tr(L"正在保存 MP4…",L"Saving MP4…");EnableWindow(action,FALSE);InvalidateRect(bar,nullptr,FALSE);
+        movie.stop=true;state=saving;progress=tr(L"正在保存 MP4…",L"Saving MP4…");EnableWindow(action,FALSE);EnableWindow(audioButton,FALSE);InvalidateRect(bar,nullptr,FALSE);
     }
     update();
 }
@@ -68,17 +75,24 @@ void barUpdate(){
         auto dt=GetTickCount64()-since;
         if(dt>=3000){
             state=starting;progress=tr(L"正在启动录屏…",L"Starting…");SetWindowTextW(action,tr(L"停止",L"Stop"));
-            movie.error.clear();movie.file.clear();movie.stop=false;
-            try{movie.worker=thread(&Movie::run,&movie,win,area,sound);}
+            movie.error.clear();movie.file.clear();movie.completed=false;movie.stop=false;movie.sound=sound;
+            try{movie.worker=thread(&Movie::run,&movie,win,area,target);}
             catch(...){movie.error=tr(L"无法启动录屏线程。",L"Could not start the recorder.");PostMessageW(win,DoneMsg,0,0);}
-        }else progress=to_wstring(3-dt/1000)+tr(L" 秒",L" s")+(sound?tr(L"  ·  系统声音 + 麦克风",L"  ·  System + Mic"):tr(L"  ·  无声",L"  ·  Muted"));
+        }else progress=to_wstring(3-dt/1000)+tr(L" 秒",L" s");
     }else if(state==recording){
         auto sec=(GetTickCount64()-since)/1000;
-        wchar_t s[96];swprintf(s,96,L"●  %02u:%02u  ·  %ls",unsigned(sec/60),unsigned(sec%60),sound?tr(L"系统声音 + 麦克风",L"System + Mic"):tr(L"无声",L"Muted"));progress=s;
+        wchar_t s[60];swprintf(s,60,L"●  %02u:%02u",unsigned(sec/60),unsigned(sec%60));progress=s;
     }
     update();InvalidateRect(bar,nullptr,FALSE);
 }
 void launchVideo(){
+    if(lockWindow&&!target.select(area)){
+        state=idle;message(tr(L"窗口已关闭或不可用，请重新框选",L"Window unavailable. Select again."));return;
+    }
+    if(!lockWindow)target={};
+    EnableWindow(audioButton,TRUE);
+    SetWindowTextW(audioButton,sound?tr(L"有声",L"Audio on"):tr(L"无声",L"Muted"));
+    SetWindowTextW(settingsButton,tr(L"设置",L"Settings"));
     if(area.right-area.left<64||area.bottom-area.top<64){state=idle;message(tr(L"请框选更大的录屏范围，至少 64 × 64 像素",L"Select at least 64 × 64 pixels"));return;}
     since=GetTickCount64();state=wait3;
     int w=u(376),h=u(52),y=screen.top+u(16);
@@ -91,6 +105,18 @@ void launchVideo(){
 void drawGuide(){
     dirty=false;
     if(!gesture.pending||gesture.tick(GetTickCount())==Gesture::held)return;
+    if(gesture.mode==Gesture::photo&&!freezeAttempted){
+        freezeAttempted=true;
+        if(IsWindowVisible(notice)){ShowWindow(notice,SW_HIDE);DwmFlush();}
+        frozen.reset(new(std::nothrow) Frame(screen,screen.right-screen.left,screen.bottom-screen.top,true));
+        if(frozen&&!frozen->grab())frozen.reset();
+        if(!frozen){message(tr(L"无法定格，请重试",L"Cannot freeze. Try again."));return;}
+        SetLayeredWindowAttributes(guide,0,255,LWA_ALPHA);
+    }
+    if(gesture.mode==Gesture::video){
+        frozen.reset();
+        SetLayeredWindowAttributes(guide,key,0,LWA_COLORKEY);
+    }else if(!frozen)return;
     if(!IsWindowVisible(guide)){
         ShowWindow(notice,SW_HIDE);
         SetWindowPos(guide,HWND_TOPMOST,screen.left,screen.top,screen.right-screen.left,screen.bottom-screen.top,SWP_NOACTIVATE|SWP_SHOWWINDOW);
@@ -124,6 +150,7 @@ LRESULT CALLBACK mouse(int code,WPARAM msg,LPARAM data){
     if(e.flags&LLMHF_INJECTED)return pass();
     if(msg==WM_LBUTTONDOWN){
         if(gesture.pending)clearGuide();
+        frozen.reset();freezeAttempted=false;
         if((GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_SHIFT)|GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000)return pass();
         HWND hit=GetAncestor(WindowFromPoint(e.pt),GA_ROOT);DWORD pid=0;GetWindowThreadProcessId(hit,&pid);
         if(pid==GetCurrentProcessId()||!hit)return pass();
@@ -131,6 +158,7 @@ LRESULT CALLBACK mouse(int code,WPARAM msg,LPARAM data){
         if(!wcsicmp(name,L"Shell_TrayWnd")||!wcsicmp(name,L"Shell_SecondaryTrayWnd")||!wcsicmp(name,L"#32768"))return pass();
         MONITORINFO m{};m.cbSize=sizeof(m);
         if(!GetMonitorInfoW(MonitorFromPoint(e.pt,MONITOR_DEFAULTTONEAREST),&m))return pass();
+        target={hit,pid,{},{}};GetWindowRect(hit,&target.bounds);
         screen=m.rcMonitor;pos=e.pt;
         area={pos.x,pos.y,pos.x,pos.y};gesture.start(pos.x,pos.y,e.time,delay,u(5));
         SetTimer(win,1,20,nullptr);return 1;
@@ -164,8 +192,9 @@ void popup(){
     auto item=[&](int id,const wchar_t* s,int flags=0){AppendMenuW(m,MF_STRING|flags,id,s);};
     item(Lang,english?L"简体中文":L"English",state==idle?0:MF_GRAYED);
     item(SHOW,tr(L"手势与设置",L"Settings"));
-    if(state==idle){
+    if(state==idle||state==wait3||state==recording||state==starting)
         item(AUDIO,tr(L"同时录制系统声音和麦克风",L"System audio and microphone"),sound?MF_CHECKED:0);
+    if(state==idle){
         item(PAUSE,paused?tr(L"恢复手势",L"Resume"):tr(L"暂停手势",L"Pause"));
     }else if(state==wait3||state==recording||state==starting)item(STOP,state==wait3?tr(L"取消录屏",L"Cancel"):tr(L"停止并保存",L"Stop and save"));
     item(FOLDER,tr(L"打开录屏文件夹",L"Open recordings"));AppendMenuW(m,MF_SEPARATOR,0,nullptr);item(QUIT,tr(L"退出",L"Quit"));
@@ -175,18 +204,35 @@ void popup(){
     if(cmd==AUDIO)soundChange(!sound);else if(cmd)PostMessageW(win,WM_COMMAND,cmd,0);
 }
 LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
-    if(m==WM_NCHITTEST&&h==bar){POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)}; ScreenToClient(bar,&p); return p.x>=u(274)?HTCLIENT:HTCAPTION;}
+    if(m==WM_NCHITTEST&&h==bar){POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)}; ScreenToClient(bar,&p); return p.x>=u(110)?HTCLIENT:HTCAPTION;}
+    if(h==notice&&!savedPath.empty()){
+        if(m==WM_SETCURSOR){SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;}
+        if(m==WM_LBUTTONUP){
+            ShowWindow(notice,SW_HIDE);
+            auto path=savedPath;savedPath.clear();
+            auto item=ILCreateFromPathW(path.c_str());
+            auto status=item?SHOpenFolderAndSelectItems(item,0,nullptr,0):E_FAIL;
+            if(item)ILFree(item);
+            if(FAILED(status))message(tr(L"无法定位文件",L"File unavailable"));
+            return 0;
+        }
+    }
+    if(m==WM_COMMAND&&LOWORD(w)==AUDIO){soundChange(!sound);return 0;}
+    if(m==WM_COMMAND&&LOWORD(w)==SHOW){show();return 0;}
     if(m==WM_COMMAND&&LOWORD(w)==STOP){stop();return 0;}
     if(m==WM_CLOSE){if(h==bar)stop();return 0;}
     if(m==WM_ERASEBKGND)return 1;
     if(m==WM_PAINT){
         PAINTSTRUCT ps;auto dc=BeginPaint(h,&ps);RECT r;GetClientRect(h,&r);
         if(h==guide){
-            fill(dc,r,key);
+            if(frozen)BitBlt(dc,0,0,frozen->w,frozen->h,frozen->dc,0,0,SRCCOPY);
+            else fill(dc,r,key);
             bool vid=gesture.mode==Gesture::video;
             COLORREF c=vid?RGB(255,54,68):RGB(0,216,160);
             int x=pos.x-screen.left,y=pos.y-screen.top;
-            RECT box=area;OffsetRect(&box,-screen.left,-screen.top);
+            RECT box=area;
+            if(vid&&lockWindow)IntersectRect(&box,&area,&target.bounds);
+            OffsetRect(&box,-screen.left,-screen.top);
             bool valid=gesture.locked&&box.right-box.left>=6&&box.bottom-box.top>=6;
             for(int i=0;i<2;i++){
                 HPEN p=CreatePen(PS_SOLID,i?u(2):u(4),i?c:RGB(31,40,47));
@@ -207,7 +253,7 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
             text(dc,s,hint,RGB(255,255,255),normal,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         }else{
             fill(dc,r,RGB(37,37,40));r.left+=u(16);
-            if(h==bar)r.right-=u(94);else r.right-=u(16);
+            if(h==bar)r.right=u(109);else r.right-=u(16);
             text(dc,h==bar?progress:toast,r,RGB(255,255,255),normal,DT_VCENTER|DT_SINGLELINE|DT_CENTER|DT_END_ELLIPSIS);
         }
         EndPaint(h,&ps);return 0;
@@ -222,7 +268,7 @@ void init(){
     english=pref(L"english",0)==1;
     auto font=[](int size,int weight){return CreateFontW(-u(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei UI");};
     normal=font(14,400);
-    sound=pref(L"audio",0)==1;
+    sound=pref(L"audio",0)==1;lockWindow=pref(L"lockWindow",1)==1;
     delay=delays[clamp(pref(L"time",1),0,3)];
     for(auto a:controls){
         HWND btn=child(win,L"BUTTON",a.name,a.id,a.x,a.y,a.w,a.h,BS_OWNERDRAW|WS_TABSTOP);
@@ -234,6 +280,9 @@ void init(){
     SetLayeredWindowAttributes(guide,key,0,LWA_COLORKEY);
     bar=make(0);notice=make(WS_EX_LAYERED|WS_EX_TRANSPARENT);SetLayeredWindowAttributes(notice,0,242,LWA_ALPHA);
     SetWindowDisplayAffinity(bar,0x11);
+    audioButton=child(bar,L"BUTTON",L"",AUDIO,111,9,80,34,BS_PUSHBUTTON);
+    settingsButton=child(bar,L"BUTTON",L"",SHOW,195,9,81,34,BS_PUSHBUTTON);
+    SetWindowDisplayAffinity(notice,0x11);
     action=child(bar,L"BUTTON",tr(L"停止",L"Stop"),STOP,280,9,84,34,BS_PUSHBUTTON);
     taskbar=RegisterWindowMessageW(L"TaskbarCreated");
     tray.cbSize=sizeof(tray);tray.uID=TRAY;tray.hWnd=win;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.hIcon=icon;tray.uCallbackMessage=Notify;
@@ -258,6 +307,8 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_DPICHANGED:{
         scale=HIWORD(w);auto r=(RECT*)l;
         SetWindowPos(h,nullptr,r->left,r->top,u(W),u(H),SWP_NOZORDER|SWP_NOACTIVATE);
+        if(audioButton)SetWindowPos(audioButton,nullptr,u(111),u(9),u(80),u(34),SWP_NOZORDER|SWP_NOACTIVATE);
+        if(settingsButton)SetWindowPos(settingsButton,nullptr,u(195),u(9),u(81),u(34),SWP_NOZORDER|SWP_NOACTIVATE);
         if(action)SetWindowPos(action,nullptr,u(280),u(9),u(84),u(34),SWP_NOZORDER|SWP_NOACTIVATE);
         if(bar && IsWindowVisible(bar)){
             SetWindowRgn(bar,CreateRoundRectRgn(0,0,u(376)+1,u(52)+1,u(30),u(30)),FALSE);
@@ -279,12 +330,14 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         case HideApp:case IDCANCEL:
             if(ui.help){ui.help=false;syncUI();}else ShowWindow(win,SW_HIDE);break;
         case MainToggle:if(state!=idle){stop();break;}[[fallthrough]];
-        case PAUSE:if(state==idle){clearGuide();paused=!paused;setHook();}break;
+        case PAUSE:if(state==idle){clearGuide();frozen.reset();paused=!paused;setHook();}break;
         case ExitApp: [[fallthrough]];
         case QUIT:
             if(state==starting||state==recording||state==saving){closing=true;stop();}
             else DestroyWindow(win);
             break;
+        case WindowMode:case RegionMode:
+            if(state==idle&&!gesture.pending){lockWindow=LOWORD(w)==WindowMode;save(L"lockWindow",lockWindow);syncUI();}break;
         case AudioSwitch:soundChange(!sound);break;
         case OpenMovies:PostMessageW(win,WM_COMMAND,FOLDER,0);break;
 
@@ -304,16 +357,27 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
     case Take:
         clearGuide();
         if(w==1){
-            DwmFlush();bool success=snapshot(win,area);
-            state=idle;message(success?tr(L"✓  已复制",L"✓  Copied"):tr(L"截图失败，请关闭剪贴板占用程序后重试",L"Clipboard busy. Please retry."));
+            wstring saved;
+            bool copied=frozen&&snapshot(win,area,*frozen,saved);
+            state=idle;
+            if(!saved.empty())message(copied?tr(L"已复制 · 点击定位图片",L"Copied · Show in Explorer"):
+                                            tr(L"已保存 · 点击定位图片",L"Saved · Show in Explorer"),3500,saved);
+            else message(copied?tr(L"已复制，图片保存失败",L"Copied. Save failed."):
+                                tr(L"截图失败，请重试",L"Capture failed. Try again."),3500);
         }else if(w==2)launchVideo();
+        frozen.reset();return 0;
+    case AudioError:
+        if(!movie.sound){
+            sound=false;save(L"audio",0);SetWindowTextW(audioButton,tr(L"无声",L"Muted"));update();
+            message(tr(L"收音失败，已静音。请检查麦克风权限",L"Muted. Check audio devices and mic access."),5000);
+        }
         return 0;
     case BeginMsg:if(state==starting){since=GetTickCount64();state=recording;barUpdate();}return 0;
     case DoneMsg:{
         if(movie.worker.joinable())movie.worker.join();
         KillTimer(win,2);ShowWindow(bar,SW_HIDE);state=idle;update();
         if(!movie.error.empty())MessageBoxW(win,movie.error.c_str(),title,MB_ICONWARNING|MB_TOPMOST);
-        else message(tr(L"✓  录屏已保存",L"✓  Recording saved"),3400);
+        if(movie.completed)message(tr(L"录屏已保存 · 点击定位视频",L"Saved · Show video in Explorer"),5600,movie.file);
         if(closing)DestroyWindow(win);return 0;
     }
     case WM_DESTROY:

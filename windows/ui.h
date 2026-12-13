@@ -6,11 +6,11 @@
 using std::wstring;
 struct ViewState {
     int delay=400,hover=-1,down=-1,focus=-1;
-    bool paused=false,sound=false,help=false,busy=false,saving=false;
+    bool lockWindow=true,paused=false,sound=false,help=false,busy=false,saving=false;
     wstring status;
 };
 struct Hit {int id,x,y,w,h;const wchar_t *name;};
-constexpr int Help=201,MainToggle=202,DelayStart=210,AudioSwitch=214,OpenMovies=215,ExitApp=216,HideApp=217,Lang=218;
+constexpr int Help=201,MainToggle=202,DelayStart=210,AudioSwitch=214,OpenMovies=215,ExitApp=216,HideApp=217,Lang=218,WindowMode=219,RegionMode=220;
 constexpr int W=440,H=364;
 const Hit controls[]={
  {MainToggle,297,18,107,44,tr(L"手势",L"Gestures")},
@@ -18,6 +18,8 @@ const Hit controls[]={
  {DelayStart+1,220,89,60,34,tr(L"截图等待 0.4 秒",L"Capture after 0.4 s")},
  {DelayStart+2,280,89,60,34,tr(L"截图等待 0.5 秒",L"Capture after 0.5 s")},
  {DelayStart+3,340,89,60,34,tr(L"截图等待 0.7 秒",L"Capture after 0.7 s")},
+ {WindowMode,160,143,90,34,tr(L"锁定窗口",L"Window")},
+ {RegionMode,250,143,90,34,tr(L"屏幕区域",L"Region")},
  {AudioSwitch,28,199,384,48,tr(L"系统声音和麦克风",L"System audio & mic")},
  {OpenMovies,28,253,384,48,tr(L"打开录屏文件夹",L"Open recordings")},
  {Help,20,315,40,40,tr(L"使用帮助",L"Help")},
@@ -32,7 +34,8 @@ inline bool visibleControl(int id,const ViewState& s){
 inline bool allowedControl(int id,const ViewState& s){
     if(!visibleControl(id,s))return false;
     if(id==MainToggle)return !s.saving;
-    if(s.busy && (id==AudioSwitch|| (id>=DelayStart&&id<DelayStart+4)))return false;
+    if(id==AudioSwitch)return !s.saving;
+    if(s.busy && (id==WindowMode||id==RegionMode|| (id>=DelayStart&&id<DelayStart+4)))return false;
     return true;
 }
 template<class Canvas>void scene(Canvas& c,const ViewState& s){
@@ -46,7 +49,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     auto toggle=[&](int cy,bool on,int id){
         int fill=on?0x33C759:0xD5D6DB;
         if(s.hover==id)fill=on?0x28B64E:0xC7C8CE;
-        if(s.busy)fill=on?0x91DFA4:0xE4E5E9;
+        if(s.saving)fill=on?0x91DFA4:0xE4E5E9;
         box(360,cy-12,42,24,12,fill);
         int thumb=on?380:362;
         box(thumb,cy-9,20,20,10,on?0x27AF49:0xB9BBC0);
@@ -87,7 +90,18 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
             txt(x,106,60,times[i],13,i==selected?ink:0x575960,1,i==selected);
         }
         box(37,150,20,20,10,0xFF453A);box(39,152,16,16,8,white);box(42,155,10,10,5,0xFF453A);
-        txt(72,160,110,tr(L"录屏",L"Record"));txt(249,160,150,tr(L"1.2 秒",L"1.2 s"),14,muted,2);
+        txt(72,160,85,tr(L"录屏",L"Record"));
+        box(160,144,180,32,9,0xEFF0F3);
+        for(int i=0;i<2;i++){
+            int x=160+90*i;
+            bool on=s.lockWindow==(i==0);
+            if(on){
+                box(x+2,147,86,27,7,0xD6D8DC);
+                box(x+2,146,86,27,7,white);
+            }else if(s.hover==WindowMode+i)box(x+2,146,86,27,7,0xE6E8EC);
+            txt(x,160,90,i?tr(L"屏幕区域",L"Region"):tr(L"锁定窗口",L"Window"),13,on?ink:muted,1,on);
+        }
+        txt(345,160,54,tr(L"1.2 秒",L"1.2 s"),14,muted,2);
         int bars[]={3,6,10,5,8,3};
         for(int i=0;i<6;i++)line(37+i*4,223-bars[i],37+i*4,223+bars[i],2,0x9357DE);
         txt(72,223,253,tr(L"系统声音和麦克风",L"System audio & mic"));toggle(223,s.sound,AudioSwitch);

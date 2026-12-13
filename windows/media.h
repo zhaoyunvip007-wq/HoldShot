@@ -21,17 +21,19 @@
 #include <thread>
 #include <cstring>
 #include "engine.h"
+#include "muted.h"
+#include <filesystem>
 using Microsoft::WRL::ComPtr;
 using std::wstring;
-constexpr UINT BeginMsg=WM_APP+4,DoneMsg=WM_APP+5;
+constexpr UINT BeginMsg=WM_APP+4,DoneMsg=WM_APP+5,AudioError=WM_APP+6;
 inline void ok(HRESULT hr){if(FAILED(hr))throw hr;}
 inline int64_t stamp(){
     LARGE_INTEGER f,c;QueryPerformanceFrequency(&f);QueryPerformanceCounter(&c);
     return int64_t(double(c.QuadPart)*10000000./double(f.QuadPart));
 }
-wstring folder(){
+wstring folder(REFKNOWNFOLDERID id=FOLDERID_Videos){
     PWSTR str=nullptr;
-    if(FAILED(SHGetKnownFolderPath(FOLDERID_Videos,KF_FLAG_CREATE,nullptr,&str)))return L"";
+    if(FAILED(SHGetKnownFolderPath(id,KF_FLAG_CREATE,nullptr,&str)))return L"";
     wstring path=wstring(str)+L"\\HoldShot"; CoTaskMemFree(str);
     if(!CreateDirectoryW(path.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)return L"";
     return path;
@@ -56,9 +58,12 @@ struct Frame {
     }
     ~Frame(){if(old)SelectObject(dc,old);if(bmp)DeleteObject(bmp);if(dc)DeleteDC(dc);if(screen)ReleaseDC(nullptr,screen);}
 };
-bool snapshot(HWND owner,RECT rect){
+#include "capture.h"
+bool snapshot(HWND owner,RECT rect,const Frame& frozen,wstring& saved){
     Frame f(rect,rect.right-rect.left,rect.bottom-rect.top,false);
-    if(!f.grab())return false;
+    if(!f.bits||!f.old||!BitBlt(f.dc,0,0,f.w,f.h,frozen.dc,
+        rect.left-frozen.r.left,rect.top-frozen.r.top,SRCCOPY))return false;
+    GdiFlush();saved=savePNG(f);
     const size_t bytes=size_t(f.w)*f.h*4;
     HGLOBAL block=GlobalAlloc(GMEM_MOVEABLE,sizeof(BITMAPINFOHEADER)+bytes);
     if(!block)return false;
@@ -132,7 +137,7 @@ struct Audio {
 };
 struct Encoder {
     ComPtr<IMFSinkWriter> sink;DWORD vid=0,aud=0;
-    void open(const wstring& name,int w,int h,bool sound){
+    void open(const wstring& name,int w,int h){
         ok(MFCreateSinkWriterFromURL(name.c_str(),nullptr,nullptr,&sink));
         for(bool dest:{true,false}){
             ComPtr<IMFMediaType> t;ok(MFCreateMediaType(&t));
@@ -149,7 +154,7 @@ struct Encoder {
                 ok(t->SetUINT32(MF_MT_DEFAULT_STRIDE,w));ok(sink->SetInputMediaType(vid,t.Get(),nullptr));
             }
         }
-        if(sound)for(bool dest:{true,false}){
+        for(bool dest:{true,false}){
             ComPtr<IMFMediaType> t;ok(MFCreateMediaType(&t));
             ok(t->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Audio));
             ok(t->SetGUID(MF_MT_SUBTYPE,dest?MFAudioFormat_AAC:MFAudioFormat_PCM));
@@ -171,10 +176,11 @@ struct Encoder {
     }
 };
 struct Movie {
-    std::atomic<bool> stop{false};
+    std::atomic<bool> stop{false},sound{false};
     std::thread worker;
     wstring file,error;
-    void run(HWND win,RECT rect,bool sound) {
+    bool completed=false;
+    void run(HWND win,RECT rect,Target target) {
         bool co=SUCCEEDED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)), mf=false,started=false;
         const wchar_t* step=tr(L"初始化录屏",L"Recorder setup");
         try{
@@ -187,15 +193,32 @@ struct Movie {
             const int sw=rect.right-rect.left,sh=rect.bottom-rect.top;
             double scale=min({1.,1920./max(sw,sh),1080./min(sw,sh)});
             int w=even(sw,scale),h=even(sh,scale);
-            Frame frame(rect,w,h,true);Audio sys,mic;Mix mix;
-            if(sound){step=tr(L"打开系统声音",L"System audio");sys.init(true);step=tr(L"打开默认麦克风，请检查麦克风权限",L"Microphone access");mic.init(false);}
-            step=tr(L"创建 MP4 文件",L"MP4 creation");Encoder enc;enc.open(file,w,h,sound);
-            if(sound){step=tr(L"开启声音",L"Audio setup");ok(sys.client->Start());ok(mic.client->Start());}
+            Frame frame(rect,w,h,true);
+            std::unique_ptr<Frame> surface;
+            std::unique_ptr<Audio> sys,mic;
+            Mix mix;
+            bool usedAudio=false;
+            step=tr(L"创建 MP4 文件",L"MP4 creation");Encoder enc;enc.open(file,w,h);
+            auto devices=[&](){
+                if(!sound.load()){sys.reset();mic.reset();return;}
+                if(!sys){
+                    sys=std::make_unique<Audio>();mic=std::make_unique<Audio>();
+                    sys->init(true);mic->init(false);
+                    ok(sys->client->Start());ok(mic->client->Start());
+                    usedAudio=true;
+                }
+            };
+            auto failedAudio=[&](){
+                sys.reset();mic.reset();sound=false;PostMessageW(win,AudioError,0,0);
+            };
+            try{devices();}catch(HRESULT){failedAudio();}
             started=true;PostMessageW(win,BeginMsg,0,0);
             int64_t base=stamp(),last=-1;
             auto drain=[&](int64_t until){
-                if(!sound)return;
-                sys.read(mix,base);mic.read(mix,base);
+                try{
+                    if(!stop.load()||sys)devices();
+                    if(sys){sys->read(mix,base);mic->read(mix,base);}
+                }catch(HRESULT){failedAudio();}
                 int64_t target=until*48/10000;
                 while(mix.out<target){
                     int n=int(min<int64_t>(1920,target-mix.out));
@@ -206,16 +229,32 @@ struct Movie {
             step=tr(L"录制选定区域",L"Video capture");
             try{
                 do{
+                    if(!sound.load()&&sys){sys.reset();mic.reset();}
                     auto now=stamp()-base;
                     if(now<last+400000&&last>=0){Sleep(2);continue;}
-                    if(!frame.grab())throw E_FAIL;
+                    if(!target.capture(frame,surface)){
+                        if(!target.handle)throw E_FAIL;
+                        error=tr(L"锁定窗口不可用，录屏已停止。请保持窗口可见或选择屏幕区域模式。",
+                                 L"Window unavailable. Keep it open or choose Region mode.");
+                        break;
+                    }
                     if(last<0)now=0;
                     enc.write(enc.vid,now,400000,w*h*3/2,[&](BYTE* p){nv12((const uint8_t*)frame.bits,p,w,h);});
                     last=now;drain(now-800000);
                 }while(!stop.load());
-                drain(last+400000);
+                if(last>=0)drain(last+400000);
+                sys.reset();mic.reset();
             }catch(...){enc.sink->Finalize();throw;}
-            step=tr(L"保存录屏",L"Saving");ok(enc.sink->Finalize());
+            step=tr(L"保存录屏",L"Saving");
+            auto status=enc.sink->Finalize();enc.sink.Reset();
+            if(last<0){DeleteFileW(file.c_str());file.clear();}
+            else{
+                ok(status);completed=true;
+                if(!usedAudio){
+                    std::fstream mp4(std::filesystem::path(file),std::ios::in|std::ios::out|std::ios::binary);
+                    if(mp4)videoOnly(mp4); // If unsupported, the track contains only silence.
+                }
+            }
         }catch(HRESULT hr){
             wchar_t msg[180];swprintf(msg,180,tr(L"%ls失败（0x%08X）。%ls",L"%ls failed (0x%08X). %ls"),step,(unsigned)hr,
                 started?tr(L"请检查文件和剩余磁盘空间。",L"Check the file and free disk space."):(sound?tr(L"请检查声音设备，或切换到纯视频重试。",L"Check audio devices or switch off audio."):tr(L"请检查 Windows 媒体组件及保存目录。",L"Check media components and the output folder.")));error=msg;

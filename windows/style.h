@@ -68,7 +68,7 @@ void layoutUI(){
     disposeBuffer();refreshUI();
 }
 void syncUI(){
-    ui.sound=sound;ui.delay=delay;ui.paused=paused;ui.busy=state!=idle;ui.saving=state==saving;
+    ui.lockWindow=lockWindow;ui.sound=sound;ui.delay=delay;ui.paused=paused;ui.busy=state!=idle;ui.saving=state==saving;
     ui.status=state==recording?progress.substr(0,8):state==wait3?tr(L"倒计时",L"Countdown"):state==saving?tr(L"保存中",L"Saving"):tr(L"准备中",L"Starting");
     for(auto a:controls){
         HWND b=GetDlgItem(win,a.id);
@@ -77,6 +77,8 @@ void syncUI(){
         if(bool(GetWindowLongPtrW(b,GWL_STYLE)&WS_VISIBLE)!=on)ShowWindow(b,on?SW_SHOWNOACTIVATE:SW_HIDE);
         EnableWindow(b,allowedControl(a.id,ui));
     }
+    SetDlgItemTextW(win,WindowMode,tr(L"锁定窗口",L"Window"));
+    SetDlgItemTextW(win,RegionMode,tr(L"屏幕区域",L"Region"));
     SetDlgItemTextW(win,Lang,english?L"简体中文":L"English");
     SetDlgItemTextW(win,OpenMovies,tr(L"打开录屏文件夹",L"Open recordings"));
     SetDlgItemTextW(win,ExitApp,tr(L"退出",L"Quit"));

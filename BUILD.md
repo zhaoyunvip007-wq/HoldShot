@@ -53,7 +53,7 @@ Run platform-independent checks with a host C++17 compiler.
 
 ```sh
 tmp=$(mktemp -d)
-for test in test layout_test; do
+for test in test layout_test muted_test; do
   c++ -std=c++17 "windows/$test.cpp" -o "$tmp/$test"
   "$tmp/$test"
 done
@@ -62,5 +62,7 @@ done
 The optional windows/preview.mm uses AppKit on a Mac to render the same layout as the Windows drawing code. It does not emulate Windows input or capture APIs.
 
 ## Manual checks
+
+On Windows, compare the pasted screenshot with the PNG while the clock changes, then click each save banner to check Explorer selects the correct file. Cover a target window during recording and compare Window and Region mode. Switch audio on and off midway and check silent intervals. A fully muted recording should have video only. The encoder reserves an AAC track to allow mid-recording changes. If the MP4 layout is unsupported, an unused track remains silent.
 
 Use Practice.html to check text selection, screenshot paste, countdown cancellation, a muted MP4, and both languages after reopening. For an audio test, use a consenting speaker and a local audio source. Confirm both sources during playback. Test display scaling and moving the window between screens on each target computer.
