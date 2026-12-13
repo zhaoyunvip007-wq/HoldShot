@@ -51,11 +51,46 @@ void update(){
     wstring tip=wstring(title)+L"  ·  "+(busy?progress:paused?tr(L"已暂停",L"Paused"):sound?tr(L"有声录屏",L"Audio on"):tr(L"纯视频",L"Muted"));
     wcsncpy_s(tray.szTip,tip.c_str(),_TRUNCATE);Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
+// Only a basename crosses this local, per-user interface.
+wstring relayFolder(){
+    PWSTR home=nullptr;
+    if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&home)))return {};
+    wstring result=wstring(home)+L"\\MWRelayLink\\";
+    CoTaskMemFree(home);return result;
+}
+bool relayButton=false;
+bool relayReady(bool& automatic){
+    automatic=false;
+    auto dir=relayFolder(); if(dir.empty())return false;
+    WIN32_FILE_ATTRIBUTE_DATA a{};FILETIME now;
+    if(!GetFileAttributesExW((dir+L"live").c_str(),GetFileExInfoStandard,&a))return false;
+    GetSystemTimeAsFileTime(&now);
+    auto ticks=[](FILETIME f){return (ULONGLONG(f.dwHighDateTime)<<32)|f.dwLowDateTime;};
+    if(ticks(now)-ticks(a.ftLastWriteTime)>100000000)return false;
+    automatic=GetFileAttributesW((dir+L"auto").c_str())!=INVALID_FILE_ATTRIBUTES;
+    return true;
+}
+bool relaySend(const wstring& file){
+    bool unused;if(!relayReady(unused))return false;
+    auto name=file.substr(file.find_last_of(L"\\/")+1);
+    auto path=relayFolder()+to_wstring(GetCurrentProcessId())+L"-"+to_wstring(GetTickCount64());
+    auto tmp=path+L".tmp";
+    auto f=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(f==INVALID_HANDLE_VALUE)return false;
+    char buf[1024];int n=WideCharToMultiByte(CP_UTF8,0,name.c_str(),int(name.size()),buf,sizeof(buf),nullptr,nullptr);
+    DWORD count=0;bool ok=n>0&&WriteFile(f,buf,n,&count,nullptr)&&count==DWORD(n);CloseHandle(f);
+    if(ok&&MoveFileW(tmp.c_str(),(path+L".send").c_str()))return true;
+    DeleteFileW(tmp.c_str());return false;
+}
 void message(wstring s,int duration=2100,wstring file={}){
     toast=s;savedPath=file;
+    bool automatic=false;relayButton=!file.empty()&&relayReady(automatic);
+    if(relayButton&&automatic&&file.size()>4&&file.substr(file.size()-4)==L".png"&&relaySend(file)){
+        relayButton=false;toast=tr(L"截图已交给 MW Relay",L"Screenshot queued");
+    }
     auto style=GetWindowLongPtrW(notice,GWL_EXSTYLE);
     SetWindowLongPtrW(notice,GWL_EXSTYLE,file.empty()?style|WS_EX_TRANSPARENT:style&~WS_EX_TRANSPARENT);
-    int w=u(s.size()>10?385:205),h=u(42);
+    int w=u((s.size()>10?385:205)+(relayButton?140:0)),h=u(42);
     SetWindowRgn(notice,CreateRoundRectRgn(0,0,w+1,h+1,u(32),u(32)),FALSE);
     SetWindowPos(notice,HWND_TOPMOST,(screen.left+screen.right-w)/2,screen.top+u(72),w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     InvalidateRect(notice,nullptr,FALSE);SetTimer(win,7,duration,nullptr);
@@ -251,6 +286,10 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
         if(m==WM_LBUTTONUP){
             ShowWindow(notice,SW_HIDE);
             auto path=savedPath;savedPath.clear();
+            RECT box{};GetClientRect(h,&box);
+            if(relayButton&&GET_X_LPARAM(l)>=box.right-u(140)){
+                message(relaySend(path)?tr(L"已交给 MW Relay",L"Queued in MW Relay"):tr(L"请启动 MW Relay",L"Start MW Relay"));return 0;
+            }
             auto item=ILCreateFromPathW(path.c_str());
             auto status=item?SHOpenFolderAndSelectItems(item,0,nullptr,0):E_FAIL;
             if(item)ILFree(item);
@@ -294,6 +333,11 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
             text(dc,s,hint,RGB(255,255,255),normal,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         }else{
             fill(dc,r,RGB(37,37,40));r.left+=u(16);
+            if(h==notice&&relayButton){
+                RECT b=r;b.left=b.right-u(140);fill(dc,b,green);
+                text(dc,tr(L"发送到 Mac  ›",L"Send to Mac  >"),b,RGB(255,255,255),normal,DT_VCENTER|DT_SINGLELINE|DT_CENTER);
+                r.right=b.left;
+            }
             if(h==bar)r.right=u(109);else r.right-=u(16);
             text(dc,h==bar?progress:toast,r,RGB(255,255,255),normal,DT_VCENTER|DT_SINGLELINE|DT_CENTER|DT_END_ELLIPSIS);
         }
@@ -487,7 +531,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
     if(!win)return 1;
     DWORD round=2;DwmSetWindowAttribute(win,33,&round,sizeof(round));
     MARGINS margin{1,1,1,1};DwmExtendFrameIntoClientArea(win,&margin);
-    init();ShowWindow(win,SW_SHOW);UpdateWindow(win);
+    SetPropW(win,L"MWRelayNative",reinterpret_cast<HANDLE>(1));init();ShowWindow(win,SW_SHOW);UpdateWindow(win);
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){
         if(msg.message==WM_KEYDOWN && msg.wParam==VK_ESCAPE && (msg.hwnd==win||IsChild(win,msg.hwnd))){

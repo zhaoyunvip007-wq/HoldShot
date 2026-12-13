@@ -1,5 +1,7 @@
 # HoldShot · Hold and drag to capture or record
 
+Integration preview with [MW Relay 0.5](https://github.com/zhaoyunvip007-wq/MW-Relay/tree/feature/holdshot-inbox-05). Build this branch for the Send button on capture banners. Screenshot auto-send defaults to off. Movies persist in the shared inbox.
+
 No keyboard shortcuts. Drag immediately to select text, hold for 0.4 seconds to copy an image, or wait 1.2 seconds to record.
 
 [简体中文](README.md) · [Download for Mac](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-macOS-universal.zip) · [Download for Windows](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-Windows11-x64.zip)

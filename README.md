@@ -2,6 +2,8 @@
 
 # HoldShot · 一键截图，一键录屏
 
+联动预览：配合 [MW Relay 0.5](https://github.com/zhaoyunvip007-wq/MW-Relay/tree/feature/holdshot-inbox-05)，点保存提示右侧发送截图或录屏。自动发送截图默认关闭。录屏副本保存在双方可访问的共享收件箱中。此功能需要从联动分支构建，旧版下载包未包含原生按钮。
+
 **不用记快捷键，也不用先打开截图工具。** 用鼠标左键或触控板按住起点，看到绿色十字就拖动截图。想录视频？继续按到十字变红，再拖出录制区域。
 
 **[下载 Mac 版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-macOS-universal.zip) · [下载 Windows 版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest/download/HoldShot-Windows11-x64.zip) · [发行说明与校验值](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest)**

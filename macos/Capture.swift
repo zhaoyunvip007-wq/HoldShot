@@ -86,9 +86,26 @@ func floatingPanel(_ frame: CGRect, _ view: NSView) -> NSPanel {
     return panel
 }
 
+private enum RelayLink {
+    static var folder:URL {FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/MWRelayLink")}
+    static var ready:Bool {
+        guard let stamp=try? folder.appendingPathComponent("live").resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate else{return false}
+        return abs(stamp.timeIntervalSinceNow)<10
+    }
+    static func send(_ url:URL)->Bool {
+        guard ready else{return false}
+        do{try Data(url.lastPathComponent.utf8).write(to:folder.appendingPathComponent(UUID().uuidString+".send"),options:.atomic);return true}
+        catch{return false}
+    }
+}
 private final class RevealButton: NSButton {
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
     var destination:URL?
+    @objc func relay() {
+        guard let destination else{return}
+        title=RelayLink.send(destination) ? tr("已提交","Queued") : tr("未连接","Offline")
+        isEnabled=false
+    }
     @objc func reveal() {
         guard let destination else { return }
         window?.orderOut(nil)
@@ -118,12 +135,18 @@ final class Overlays {
     func hide() { guide?.orderOut(nil); guide = nil }
     func message(_ s:String, on screen:NSScreen, duration:Double = 3.1, file:URL? = nil) {
         toast?.orderOut(nil)
-        let label = NSTextField(labelWithString:s + (file == nil ? "" : tr("    在访达中显示  ›","    Show in Finder  ›")))
+        var offer=file != nil && RelayLink.ready
+        var title=s
+        if offer,let file,file.pathExtension=="png", FileManager.default.fileExists(atPath:RelayLink.folder.appendingPathComponent("auto").path),RelayLink.send(file){
+            offer=false;title=tr("截图已交给 MW Relay","Screenshot queued")
+        }
+        let extra:CGFloat=offer ? 146 : 0
+        let label = NSTextField(labelWithString:title + (file == nil ? "" : tr("    在访达中显示  ›","    Show in Finder  ›")))
         label.textColor = .white
         label.font = .systemFont(ofSize:14,weight:.medium)
         label.sizeToFit()
         label.setFrameOrigin(CGPoint(x:18,y:10))
-        let f = NSRect(origin:.zero,size:CGSize(width:label.frame.width+36,height:label.frame.height+20))
+        let f = NSRect(origin:.zero,size:CGSize(width:label.frame.width+36+extra,height:label.frame.height+20))
         let v = NSView(frame:f)
         v.wantsLayer = true
         v.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.85).cgColor
@@ -131,7 +154,8 @@ final class Overlays {
         v.addSubview(label)
         toast = floatingPanel(f.offsetBy(dx:screen.frame.midX-f.width/2,dy:screen.visibleFrame.maxY-82),v)
         if let file {
-            let button = RevealButton(frame:v.bounds)
+            var bounds=v.bounds;bounds.size.width-=extra
+            let button = RevealButton(frame:bounds)
             button.title = ""
             button.isBordered = false
             button.isTransparent = true
@@ -141,6 +165,12 @@ final class Overlays {
             button.target = button
             button.action = #selector(RevealButton.reveal)
             v.addSubview(button)
+            if offer {
+                let send=RevealButton(frame:NSRect(x:bounds.maxX,y:3,width:extra-6,height:f.height-6))
+                send.destination=file;send.title=tr("发送到 Windows","Send to Windows")
+                send.bezelStyle = .rounded;send.target=send;send.action = #selector(RevealButton.relay)
+                v.addSubview(send)
+            }
             toast?.ignoresMouseEvents = false
         }
         DispatchQueue.main.asyncAfter(deadline:.now()+duration) { [weak panel = toast] in panel?.orderOut(nil) }
