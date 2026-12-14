@@ -58,12 +58,12 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     box(0,0,W,H,0,paper);
     c.logo(18,14,50);
     txt(76,39,220,s.help?tr(L"手势帮助",L"Gestures"):L"HoldShot",22,ink,0,true);
-    if(!s.help)txt(192,41,72,L"3.0.2",12,muted);
+    if(!s.help)txt(192,41,72,L"3.0.3",12,muted);
     if(s.busy){
         box(302,23,100,32,16,0xFFE4E3);
         txt(302,39,100,s.saving?tr(L"保存中",L"Saving"):tr(L"停止录屏",L"Stop"),14,0xBF272D,1,true);
     }else{
-        txt(280,39,70,s.paused?tr(L"已暂停",L"Paused"):tr(L"已开启",L"Enabled"),13,muted,2);
+        txt(280,39,70,s.paused?tr(L"已暂停",L"Paused"):tr(L"托盘启动",L"Tray"),13,muted,2);
         toggle(39,!s.paused,MainToggle);
     }
     if(!s.help){
@@ -115,11 +115,11 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
         auto helpRow=[&](int y,const wchar_t* label,const wstring& body){
             txt(38,y,86,label,14,ink,0,true);txt(124,y,285,body,14,muted);
         };
-        helpRow(102,tr(L"选字",L"Select"),tr(L"按下左键直接拖动。",L"Drag immediately to select text."));
+        helpRow(102,tr(L"开始",L"Start"),tr(L"先单击托盘图标，再选择区域。",L"Click the tray icon first."));
         helpRow(146,tr(L"截图",L"Screenshot"),tr(L"按住 0.",L"Hold 0.")+std::to_wstring(s.delay/100)+tr(L" 秒，见绿色十字再拖动。",L" s, then drag on green."));
         helpRow(191,tr(L"录屏",L"Record"),tr(L"按住 1.2 秒，见红色十字再拖动。",L"Hold 1.2 s, then drag on red."));
-        helpRow(236,tr(L"取消",L"Cancel"),tr(L"拖回起点松手，或在倒计时内点取消。",L"Drag back or cancel the countdown."));
-        helpRow(281,tr(L"设置",L"Settings"),tr(L"收起后，点击任务栏右下角的应用图标。",L"Click the system tray icon."));
+        helpRow(236,tr(L"取消",L"Cancel"),tr(L"按 Esc、点右键，或在倒计时点取消。",L"Esc, right-click or cancel countdown."));
+        helpRow(281,tr(L"设置",L"Settings"),tr(L"右键托盘图标，选择手势与设置。",L"Right-click the tray icon."));
         for(int y:{124,169,214,259})line(38,y,402,y,1,divider);
     }
     box(26,322,27,27,13.5,0xDEE0E4);box(26,321,27,27,13.5,s.hover==Help?0xE3EAF5:white);

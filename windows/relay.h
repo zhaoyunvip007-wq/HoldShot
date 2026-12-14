@@ -90,15 +90,21 @@ void fromClipboard(){
   note(L"已投递到 Mac，30 秒有效");
  }catch(...){note(L"发送失败，请检查共享、格式和文件大小");}
 }
-bool paste(const Bytes& b,bool image){
- Clipboard lock;
- if(image){
-  if(!png(b))throw 1;
+struct DeleteBitmap{void operator()(HBITMAP h)const{if(h)DeleteObject(h);}};
+using BitmapHandle=std::unique_ptr<std::remove_pointer_t<HBITMAP>,DeleteBitmap>;
+BitmapHandle decodeImage(const Bytes& b){
+  if(!png(b))return {};
   ComPtr<IStream> stream;if(FAILED(CreateStreamOnHGlobal(nullptr,TRUE,&stream)))throw 1;
   if(FAILED(stream->Write(b.data(),ULONG(b.size()),nullptr)))throw 1;stream->Seek({},STREAM_SEEK_SET,nullptr);
-  Gdiplus::Bitmap bmp(stream.Get());HBITMAP h=nullptr;
+  Gdiplus::Bitmap bmp(stream.Get());if(bmp.GetLastStatus()!=Gdiplus::Ok)return {};HBITMAP h=nullptr;
   if(bmp.GetHBITMAP(Gdiplus::Color(255,255,255),&h)!=Gdiplus::Ok)throw 1;
-  if(!EmptyClipboard()||!SetClipboardData(CF_BITMAP,h)){DeleteObject(h);return false;}
+  return BitmapHandle(h);
+}
+bool paste(const Bytes& b,bool image,BitmapHandle& bitmap){
+ Clipboard lock;
+ if(image){
+  if(!bitmap||!EmptyClipboard()||!SetClipboardData(CF_BITMAP,bitmap.get()))return false;
+  bitmap.release();
  }else{
   int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(char*)b.data(),int(b.size()),nullptr,0);if(!n)throw 1;
   auto h=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,(n+1)*sizeof(wchar_t));auto p=(wchar_t*)GlobalLock(h);
@@ -119,6 +125,7 @@ void reveal(){
 struct Result{
  fs::path incoming,video;
  Bytes data;
+ BitmapHandle bitmap;
  bool pic=false;
  bool recent=false;
  fs::file_time_type stamp{};
@@ -136,7 +143,13 @@ Result scan(fs::path folder,bool moviesDue){
    if(fs::file_size(p)>(pic?16777216:262144)||age>std::chrono::seconds(30)||age< -std::chrono::seconds(10)){fs::remove(p);continue;}
    if(name[2]!=L'W'||!r.incoming.empty())continue;
    auto b=read(p,pic?16777216:262144);
-   if(pic&&!png(b)){fs::remove(p);continue;}
+   if(pic){
+    r.bitmap=decodeImage(b);
+    if(!r.bitmap){
+     if(plain(p)&&fs::last_write_time(p)==stamp)fs::remove(p);
+     continue;
+    }
+   }
    r.incoming=p;r.stamp=stamp;r.pic=pic;r.data=std::move(b);
   }
   if(moviesDue){
@@ -157,7 +170,7 @@ void deliver(Result r){
   if(!r.incoming.empty()){
    auto& p=r.incoming;auto& b=r.data;bool pic=r.pic;
    if(!plain(p)||fs::last_write_time(p)!=r.stamp||fs::file_time_type::clock::now()-r.stamp>std::chrono::seconds(30))return;
-   if(!paste(b,pic))return;
+   if(!paste(b,pic,r.bitmap))return;
    if(plain(p)&&fs::last_write_time(p)==r.stamp)fs::remove(p);
    lastFile.clear();lastImage.clear();
    if(pic){lastImage=std::move(b);if(store)saveImage();note(store?L"收到截图 · 点击查看":L"截图已复制 · Ctrl+V 粘贴，点击保存并查看");}
@@ -181,7 +194,12 @@ void schedule(){
   }
   static ULONGLONG next=0;auto now=GetTickCount64();bool due=now>=next;
   if(due)next=now+4000;
-  pendingScan=std::async(std::launch::async,scan,wire,due);
+  pendingScan=std::async(std::launch::async,[folder=wire,due]{
+   auto hr=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+   Result result=scan(folder,due);
+   if(SUCCEEDED(hr))CoUninitialize();
+   return result;
+  });
  }catch(...){}
 }
 void stop(){

@@ -7,31 +7,11 @@ using std::min;
 using std::max;
 // Event timestamps are 32-bit millisecond counts. A late pointer event
 // must not move a timer-confirmed gesture backwards, even at rollover.
-#include <cwchar>
-// Leave both halves of a shell click or drag to Windows.
-inline bool shellSurface(const wchar_t* cls){
-    for(auto name:{L"CabinetWClass",L"ExploreWClass",L"Progman",L"WorkerW",
-                   L"Shell_TrayWnd",L"Shell_SecondaryTrayWnd",L"#32770"})
-        if(std::wcscmp(cls,name)==0)return true;
-    return false;
+inline bool canStart(bool lockAcquired,bool existing,bool priorWindow){
+    return lockAcquired&&!existing&&!priorWindow;
 }
-inline bool nativePress(const wchar_t* cls,bool protect,bool once){
-    return protect&&!once&&(!*cls||shellSurface(cls));
-}
-inline bool fileSurface(const wchar_t* cls){
-    return !std::wcscmp(cls,L"CabinetWClass")||!std::wcscmp(cls,L"ExploreWClass")||
-           !std::wcscmp(cls,L"Progman")||!std::wcscmp(cls,L"WorkerW");
-}
-struct BlankSample {
-    uintptr_t root=0,leaf=0;
-    int x=0,y=0;
-    uint64_t stamp=0,epoch=0;
-    bool matches(uintptr_t r,uintptr_t h,int px,int py,uint64_t now,uint64_t serial)const{
-        return root&&leaf&&root==r&&leaf==h&&px==x&&py==y&&epoch==serial&&now-stamp<=220;
-    }
-};
 struct Gesture {
-    enum Result { pass, held, replay, photo, video, cancel };
+    enum Result { pass, held, photo, video, cancel };
     int x=0,y=0,threshold=5,delay=400;
     uint32_t origin=0;
     bool pending=false,locked=false;
@@ -65,7 +45,8 @@ struct Gesture {
         // drag to lock a screenshot once the green crosshair is visible.
         int slop=mode==held?threshold:min(threshold,6);
         if(max(w,h)>=slop)locked=true;
-        if(mode==held && (up||locked)){pending=false;return replay;}
+        if(mode==held&&locked)mode=photo;
+        if(mode==held&&up){pending=false;return cancel;}
         if(up) {
             pending=false;
             if(w<6||h<6)return cancel;
@@ -76,28 +57,6 @@ struct Gesture {
 // Treat small finger shifts as jitter until the crosshair appears.
 inline int holdSlop(int dpi){return std::clamp((10*dpi+48)/96,8,30);}
 
-// A stalled GUI thread can lose its low-level hook. Only retry after two
-// idle checks with actual cursor movement but no mouse callbacks.
-struct MouseHealth {
-    bool reconnect=false;
-    bool refresh(bool safe){
-        if(!safe||!reconnect)return false;
-        reconnect=false;
-        return true;
-    }
-    bool sampled=false,seen=false;
-    int x=0,y=0,misses=0;
-    bool check(int px,int py,bool idle,bool pending=false){
-        bool moved=sampled&&(x!=px||y!=py);
-        x=px;y=py;sampled=true;
-        if(seen||!idle)misses=0;
-        else if(moved)++misses;
-        seen=false;
-        // A lost hook may leave a pending drag with no button-up.
-        if(misses>=2){misses=0;reconnect=false;return true;}
-        return refresh(idle&&!pending);
-    }
-};
 inline int even(int dim,double factor){return max(2,int(dim*factor/2)*2);}
 inline void nv12(const uint8_t* src,uint8_t* dst,int w,int h) {
     auto uv=dst+w*h;

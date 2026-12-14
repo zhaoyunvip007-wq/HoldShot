@@ -1,6 +1,5 @@
 #include "media.h"
 #include <windowsx.h>
-#include "blank.h"
 using namespace std;
 const wchar_t *title=L"HoldShot",*cls=L"HoldShot.Win11.Control",*panel=L"HoldShot.Win11.Guide";
 constexpr int AUDIO=101,PAUSE=102,FOLDER=103,QUIT=104,TRAY=105,STOP=108,SHOW=109;
@@ -9,20 +8,15 @@ HINSTANCE instance;
 HWND win,guide,bar,action,notice,audioButton,settingsButton;
 std::unique_ptr<Frame> frozen;
 Target target;
-constexpr int ProtectFiles=811,CaptureOnce=812;
-bool protectFiles=true,smartBlank=true;
-constexpr int SmartBlank=813;
-ULONGLONG allowUntil=0;
+constexpr int CaptureOnce=812;
+HWND selector=nullptr;
+bool armed=false;
 bool lockWindow=true,freezeAttempted=false;
 wstring savedPath;
 HFONT normal;
 HICON icon;
-HHOOK hook;
-MouseHealth hookHealth;
-constexpr ULONG_PTR ourReplay=0x48534f54; // HSOT
-constexpr UINT versionQuery=WM_APP+20,RememberWindow=WM_APP+7;
-WPARAM pressNumber=0;
-constexpr LRESULT buildNumber=30002;
+constexpr UINT versionQuery=WM_APP+20;
+constexpr LRESULT buildNumber=30003;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 Gesture gesture;
@@ -53,7 +47,7 @@ void show(){ui.help=false;syncUI();ShowWindow(win,SW_RESTORE);SetForegroundWindo
 void update(){
     const bool busy=state!=idle;
     syncUI();
-    wstring tip=wstring(title)+L"  ·  "+(busy?progress:paused?tr(L"已暂停",L"Paused"):sound?tr(L"有声录屏",L"Audio on"):tr(L"纯视频",L"Muted"));
+    wstring tip=wstring(title)+L"  ·  "+(busy?progress:paused?tr(L"已暂停",L"Paused"):tr(L"左键截图或录屏 · 右键设置",L"Click to capture · Right-click for settings"));
     wcsncpy_s(tray.szTip,tip.c_str(),_TRUNCATE);Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
 #include "relay.h"
@@ -76,7 +70,10 @@ void soundChange(bool set){
     SetWindowTextW(audioButton,sound?tr(L"有声",L"Audio on"):tr(L"无声",L"Muted"));
 }
 void clearGuide(){
-    KillTimer(win,1);ShowWindow(guide,SW_HIDE);gesture.pending=false;dirty=false;
+    armed=false;gesture.pending=false;dirty=false;
+    KillTimer(win,1);KillTimer(win,9);
+    if(selector&&GetCapture()==selector)ReleaseCapture();
+    if(selector)ShowWindow(selector,SW_HIDE);ShowWindow(guide,SW_HIDE);
 }
 void stop(){
     if(state==wait3){KillTimer(win,2);ShowWindow(bar,SW_HIDE);state=idle;message(tr(L"已取消",L"Cancelled"));}
@@ -149,107 +146,69 @@ void drawGuide(){
     InvalidateRect(guide,nullptr,FALSE);
 }
 void queueGuide(){if(!dirty){dirty=true;PostMessageW(win,Render,0,0);}}
-void replay(bool up){
-    INPUT events[4]{};
-    int n=0;
-    auto add=[&](DWORD f,int x,int y){
-        auto& e=events[n++];e.type=INPUT_MOUSE;e.mi.dwFlags=f;e.mi.dwExtraInfo=ourReplay;
-        if(f&MOUSEEVENTF_MOVE){
-            e.mi.dwFlags|=MOUSEEVENTF_ABSOLUTE|MOUSEEVENTF_VIRTUALDESK|MOUSEEVENTF_MOVE_NOCOALESCE;
-            auto coord=[](int p,int start,int span){return LONG(((int64_t(p)-start)*65536+32768)/span);};
-            e.mi.dx=coord(x,GetSystemMetrics(SM_XVIRTUALSCREEN),GetSystemMetrics(SM_CXVIRTUALSCREEN));
-            e.mi.dy=coord(y,GetSystemMetrics(SM_YVIRTUALSCREEN),GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        }
-    };
-    bool moved=gesture.x!=pos.x||gesture.y!=pos.y;
-    if(moved)add(MOUSEEVENTF_MOVE,gesture.x,gesture.y);
-    add(MOUSEEVENTF_LEFTDOWN,0,0);
-    if(moved)add(MOUSEEVENTF_MOVE,pos.x,pos.y);
-    if(up)add(MOUSEEVENTF_LEFTUP,0,0);
-    SendInput(n,events,sizeof(INPUT));
+// No global mouse hook. Only an explicitly requested, transient selector
+// receives clicks, and Windows owns every normal desktop press.
+void cancelSelection(){
+    clearGuide();frozen.reset();
 }
-// Only hit-test when the pointer could be on one of our visible controls.
-// A covered settings window must not block the app in front of it.
-bool onControl(POINT p){
-    for(HWND control:{win,notice,bar}){
-        RECT bounds{};
-        if(!IsWindowVisible(control)||!GetWindowRect(control,&bounds)||!PtInRect(&bounds,p))
-            continue;
-        HWND hit=WindowFromPoint(p);
-        if(hit&&(hit==control||IsChild(control,hit)))return true;
+void armSelection(){
+    if(state!=idle||paused||armed||!selector)return;
+    int x=GetSystemMetrics(SM_XVIRTUALSCREEN),y=GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int w=GetSystemMetrics(SM_CXVIRTUALSCREEN),h=GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    if(w<=0||h<=0||!SetTimer(win,9,15000,nullptr))return;
+    ShowWindow(win,SW_HIDE);
+    ShowWindow(notice,SW_HIDE);
+    armed=true;
+    if(!SetWindowPos(selector,HWND_TOPMOST,x,y,w,h,SWP_SHOWWINDOW)){
+        cancelSelection();return;
     }
-    return false;
+    SetForegroundWindow(selector);
+    POINT p{};GetCursorPos(&p);
+    MONITORINFO mi{sizeof(mi)};
+    if(GetMonitorInfoW(MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST),&mi))screen=mi.rcMonitor;
+    message(tr(L"长按后拖动 · 右键或 Esc 取消",L"Hold and drag · Esc cancels"),1700);
 }
-// Resolve the recording target separately, outside the mouse callback and
-// before the guide appears. Missing window metadata never prevents a photo.
-void rememberWindow(WPARAM number){
-    if(number!=pressNumber||!gesture.pending||!lockWindow||IsWindowVisible(guide))return;
+void rememberWindow(){
+    if(!lockWindow)return;
     HWND hit=GetAncestor(WindowFromPoint({gesture.x,gesture.y}),GA_ROOT);
     DWORD pid=0;RECT bounds{};
-    if(!hit||!GetWindowThreadProcessId(hit,&pid)||pid==GetCurrentProcessId()||
-       !GetWindowRect(hit,&bounds))return;
-    if(number==pressNumber&&gesture.pending)target={hit,pid,bounds,{}};
+    if(hit&&GetWindowThreadProcessId(hit,&pid)&&pid!=GetCurrentProcessId()&&GetWindowRect(hit,&bounds))
+        target={hit,pid,bounds,{}};
 }
-LRESULT CALLBACK mouse(int code,WPARAM msg,LPARAM data){
-    auto pass=[&]{return CallNextHookEx(nullptr,code,msg,data);};
-    if(code>=0)hookHealth.seen=true;
-    if(code<0||paused||state!=idle||menuOpen)return pass();
-    auto& e=*(MSLLHOOKSTRUCT*)data;
-    // Some input drivers synthesize mouse events. Ignore our own replay
-    // and lower-integrity input without discarding every driver event.
-    if((e.flags&LLMHF_LOWER_IL_INJECTED)||
-       ((e.flags&LLMHF_INJECTED)&&e.dwExtraInfo==ourReplay))return pass();
-    if(msg==WM_MOUSEWHEEL||msg==WM_MOUSEHWHEEL||msg==WM_RBUTTONDOWN)++Blank::epoch;
-    if(msg==WM_LBUTTONDOWN){
-        if(gesture.pending)clearGuide();
-        const bool once=allowUntil>GetTickCount64();
-        if(protectFiles&&!once){
-            HWND hit=WindowFromPoint(e.pt);
-            wchar_t clsName[128]{};
-            HWND root=GetAncestor(hit,GA_ROOT);
-            if(root)GetClassNameW(root,clsName,128);
-            bool blank=smartBlank&&fileSurface(clsName)&&Blank::matches(root,hit,e.pt);
-            ++Blank::epoch;
-            if(!blank&&nativePress(clsName,protectFiles,once))return pass();
-        }
-        frozen.reset();freezeAttempted=false;
-        bool modified=(GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_SHIFT)|
-                       GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000;
-        MONITORINFO m{};m.cbSize=sizeof(m);
-        if(!GetMonitorInfoW(MonitorFromPoint(e.pt,MONITOR_DEFAULTTONEAREST),&m))return pass();
-        if(!gesture.begin(e.pt.x,e.pt.y,e.time,delay,holdSlop(scale),modified,onControl(e.pt)))return pass();
-        allowUntil=0;
-        screen=m.rcMonitor;pos=e.pt;area={pos.x,pos.y,pos.x,pos.y};
-        target={};++pressNumber;
-        if(lockWindow)PostMessageW(win,RememberWindow,pressNumber,0);
-        if(!SetTimer(win,1,16,nullptr)){gesture.pending=false;return pass();}
-        return 1;
+LRESULT selectInput(HWND h,UINT m,WPARAM w,LPARAM l){
+    if(m==WM_SETCURSOR){SetCursor(LoadCursorW(nullptr,IDC_CROSS));return TRUE;}
+    if(m==WM_ERASEBKGND){RECT r;GetClientRect(h,&r);FillRect((HDC)w,&r,(HBRUSH)GetStockObject(BLACK_BRUSH));return 1;}
+    if(!armed)return DefWindowProcW(h,m,w,l);
+    if(m==WM_RBUTTONDOWN||m==WM_CANCELMODE||m==WM_CLOSE||
+        (m==WM_KEYDOWN&&w==VK_ESCAPE)||(m==WM_ACTIVATE&&LOWORD(w)==WA_INACTIVE)||
+        (m==WM_CAPTURECHANGED&&gesture.pending)){
+        cancelSelection();return 0;
     }
-    if(!gesture.pending||(msg!=WM_MOUSEMOVE&&msg!=WM_LBUTTONUP))return pass();
-    bool up=msg==WM_LBUTTONUP;pos=e.pt;
-    auto result=gesture.move(pos.x,pos.y,e.time,up);
-    if(result==Gesture::replay){
-        KillTimer(win,1);replay(up);return 1;
+    if(m!=WM_LBUTTONDOWN&&m!=WM_LBUTTONUP&&m!=WM_MOUSEMOVE)return DefWindowProcW(h,m,w,l);
+    POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ClientToScreen(h,&p);
+    if(m==WM_LBUTTONDOWN){
+        MONITORINFO mi{sizeof(mi)};
+        if(!GetMonitorInfoW(MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST),&mi)){cancelSelection();return 0;}
+        ShowWindow(notice,SW_HIDE);frozen.reset();freezeAttempted=false;target={};
+        screen=mi.rcMonitor;pos=p;area={p.x,p.y,p.x,p.y};
+        gesture.start(p.x,p.y,GetMessageTime(),delay,holdSlop(scale));
+        SetCapture(h);
+        if(GetCapture()!=h||!SetTimer(win,1,16,nullptr)||!SetTimer(win,9,60000,nullptr))cancelSelection();
+        return 0;
     }
+    if(!gesture.pending)return 0;
+    pos=p;bool up=m==WM_LBUTTONUP;
+    auto result=gesture.move(p.x,p.y,GetMessageTime(),up);
     constrainSelection();
     if(up){
-        KillTimer(win,1);
+        bool valid=(result==Gesture::photo||result==Gesture::video)&&area.right-area.left>=6&&area.bottom-area.top>=6;
+        clearGuide();
+        if(!valid){frozen.reset();return 0;}
         state=snap;
-        bool cancel=result==Gesture::cancel||area.right-area.left<6||area.bottom-area.top<6;
-        PostMessageW(win,Take,cancel?0:result==Gesture::video?2:1,0);
+        if(result==Gesture::video)rememberWindow();
+        if(!PostMessageW(win,Take,result==Gesture::video?2:1,0)){state=idle;frozen.reset();}
     }else if(result!=Gesture::held)queueGuide();
-    return up?1:pass();
-}
-void setHook(){
-    Blank::active=smartBlank&&protectFiles&&!paused;++Blank::epoch;
-    KillTimer(win,9);hookHealth={};
-    if(hook){UnhookWindowsHookEx(hook);hook=nullptr;}
-    if(!paused){
-        hook=SetWindowsHookExW(WH_MOUSE_LL,mouse,instance,0);
-        if(hook)SetTimer(win,9,180,nullptr);
-        if(!hook){paused=true;MessageBoxW(win,tr(L"未能启用鼠标手势。请点右上角开关重试。",L"Could not enable gestures. Use the switch to retry."),title,MB_ICONWARNING);}
-    }
-    update();
+    return 0;
 }
 void popup(){
     HMENU m=CreatePopupMenu();
@@ -261,11 +220,7 @@ void popup(){
     if(state==idle){
         item(PAUSE,paused?tr(L"恢复手势",L"Resume"):tr(L"暂停手势",L"Pause"));
     }else if(state==wait3||state==recording||state==starting)item(STOP,state==wait3?tr(L"取消录屏",L"Cancel"):tr(L"停止并保存",L"Stop and save"));
-    if(state==idle){
-        item(ProtectFiles,tr(L"桌面和文件夹保留原生点击",L"Native desktop and Explorer clicks"),protectFiles?MF_CHECKED:0);
-        if(protectFiles)item(SmartBlank,tr(L"空白处长按截图或录屏",L"Hold on empty file areas"),smartBlank?MF_CHECKED:0);
-        if(protectFiles&&!paused)item(CaptureOnce,tr(L"允许下一次长按截图或录屏",L"Allow capture on next press"));
-    }
+    if(state==idle&&!paused)item(CaptureOnce,tr(L"截图或录屏",L"Capture or record"));
     Relay::menu(m);item(FOLDER,tr(L"打开录屏文件夹",L"Open recordings"));AppendMenuW(m,MF_SEPARATOR,0,nullptr);item(QUIT,tr(L"退出",L"Quit"));
     POINT p;GetCursorPos(&p);SetForegroundWindow(win);menuOpen=true;
     int cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,win,nullptr);
@@ -273,6 +228,7 @@ void popup(){
     if(cmd==AUDIO)soundChange(!sound);else if(cmd)PostMessageW(win,WM_COMMAND,cmd,0);
 }
 LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
+    if(h==selector)return selectInput(h,m,w,l);
     if(m==WM_NCHITTEST&&h==bar){POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)}; ScreenToClient(bar,&p); return p.x>=u(110)?HTCLIENT:HTCAPTION;}
     if(h==notice&&!savedPath.empty()){
         if(m==WM_SETCURSOR){SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;}
@@ -304,7 +260,7 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
             COLORREF c=vid?RGB(255,54,68):RGB(0,216,160);
             int x=pos.x-screen.left,y=pos.y-screen.top;
             RECT box=area;
-            if(vid&&lockWindow)IntersectRect(&box,&area,&target.bounds);
+            if(vid&&lockWindow&&target.handle)IntersectRect(&box,&area,&target.bounds);
             OffsetRect(&box,-screen.left,-screen.top);
             bool valid=gesture.locked&&box.right-box.left>=6&&box.bottom-box.top>=6;
             for(int i=0;i<2;i++){
@@ -347,8 +303,6 @@ void init(){
     auto font=[](int size,int weight){return CreateFontW(-u(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei UI");};
     normal=font(14,400);
     sound=pref(L"audio",0)==1;lockWindow=pref(L"lockWindow",1)==1;
-    protectFiles=pref(L"ProtectFiles",1)!=0;
-    smartBlank=pref(L"SmartBlank",1)!=0;
     delay=delays[clamp(pref(L"time",1),0,3)];
     for(auto a:controls){
         HWND btn=child(win,L"BUTTON",a.name,a.id,a.x,a.y,a.w,a.h,BS_OWNERDRAW|WS_TABSTOP);
@@ -356,6 +310,8 @@ void init(){
     }
     layoutUI();
     auto make=[](DWORD flags){return CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|flags,panel,L"",WS_POPUP|WS_CLIPCHILDREN,0,0,0,0,nullptr,nullptr,instance,nullptr);};
+    selector=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_LAYERED,panel,L"",WS_POPUP,0,0,0,0,nullptr,nullptr,instance,nullptr);
+    if(selector&&!SetLayeredWindowAttributes(selector,0,1,LWA_ALPHA)){DestroyWindow(selector);selector=nullptr;}
     guide=make(WS_EX_LAYERED|WS_EX_TRANSPARENT);
     SetLayeredWindowAttributes(guide,key,0,LWA_COLORKEY);
     bar=make(0);notice=make(WS_EX_LAYERED|WS_EX_TRANSPARENT);SetLayeredWindowAttributes(notice,0,242,LWA_ALPHA);
@@ -368,24 +324,23 @@ void init(){
     tray.cbSize=sizeof(tray);tray.uID=TRAY;tray.hWnd=win;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.hIcon=icon;tray.uCallbackMessage=Notify;
     wcscpy_s(tray.szTip,title);
     Shell_NotifyIconW(NIM_ADD,&tray);
-    setHook();
+    update();
 }
 LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==versionQuery)return buildNumber;
     if(taskbar&&m==taskbar){
-        Shell_NotifyIconW(NIM_ADD,&tray);++Blank::epoch;hookHealth.reconnect=true;return 0;
+        Shell_NotifyIconW(NIM_ADD,&tray);if(armed)cancelSelection();return 0;
     }
     switch(m){
-    case RememberWindow:rememberWindow(w);return 0;
     case WM_POWERBROADCAST:
         if(w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND){
             if(gesture.pending){clearGuide();frozen.reset();}
-            ++Blank::epoch;hookHealth.reconnect=true;
+            if(armed)cancelSelection();
         }
         return TRUE;
     case WM_DISPLAYCHANGE:
         if(gesture.pending){clearGuide();frozen.reset();}
-        ++Blank::epoch;hookHealth.reconnect=true;
+        if(armed)cancelSelection();
         return 0;
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:paintPanel();return 0;
@@ -414,28 +369,20 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_HOTKEY:if(w==Relay::send)Relay::fromClipboard();return 0;
     case WM_CLOSE:ShowWindow(win,SW_HIDE);return 0;
     case Notify: if(l==NIN_BALLOONUSERCLICK){Relay::reveal();return 0;}
-        if(l==WM_RBUTTONUP)popup();else if(l==WM_LBUTTONUP)show();
+        if(l==WM_RBUTTONUP)popup();else if(l==WM_LBUTTONUP){if(paused||state!=idle)show();else armSelection();}
         return 0;
     case WM_COMMAND: if(Relay::command(LOWORD(w)))return 0;
         if(HIWORD(w)==BN_CLICKED&&LOWORD(w)>=DelayStart&&LOWORD(w)<DelayStart+4&&state==idle){
             int i=LOWORD(w)-DelayStart;save(L"time",i);delay=delays[i];syncUI();return 0;
         }
         switch(LOWORD(w)){
-        case ProtectFiles:
-            protectFiles=!protectFiles;allowUntil=0;save(L"ProtectFiles",protectFiles);
-            ++Blank::epoch;Blank::active=smartBlank&&protectFiles&&!paused;break;
-        case SmartBlank:
-            smartBlank=!smartBlank;save(L"SmartBlank",smartBlank);
-            ++Blank::epoch;Blank::active=smartBlank&&protectFiles&&!paused;break;
-        case CaptureOnce:
-            allowUntil=GetTickCount64()+15000;
-            message(tr(L"15 秒内长按一次，截图或录屏",L"Hold within 15 seconds to capture"),1800);break;
+        case CaptureOnce:armSelection();break;
         case Lang:if(state==idle){english=!english;save(L"english",english);update();}break;
         case Help:ui.help=!ui.help;ui.hover=-1;syncUI();break;
         case HideApp:case IDCANCEL:
             if(ui.help){ui.help=false;syncUI();}else ShowWindow(win,SW_HIDE);break;
         case MainToggle:if(state!=idle){stop();break;}[[fallthrough]];
-        case PAUSE:if(state==idle){clearGuide();frozen.reset();paused=!paused;setHook();}break;
+        case PAUSE:if(state==idle){clearGuide();frozen.reset();paused=!paused;update();}break;
         case ExitApp: [[fallthrough]];
         case QUIT:
             if(state==starting||state==recording||state==saving){closing=true;stop();}
@@ -450,14 +397,8 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         case FOLDER:{auto dir=folder();if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);else MessageBoxW(win,tr(L"无法打开视频文件夹。",L"Cannot open the Videos folder."),title,MB_ICONWARNING);break;}
         case STOP:stop();break;
         }return 0;
-    case WM_TIMER: if(w==33){if(!gesture.pending&&state!=snap)Relay::schedule();return 0;}
-        if(w==9&&hook&&!paused){
-            POINT p{};
-            bool ready=state==idle&&!menuOpen&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000);
-            if(GetCursorPos(&p)&&hookHealth.check(p.x,p.y,ready,gesture.pending)){
-                clearGuide();frozen.reset();setHook();
-            }
-        }
+    case WM_TIMER: if(w==33){if(!armed&&state!=snap)Relay::schedule();return 0;}
+        if(w==9){if(armed)cancelSelection();return 0;}
         if(w==1&&gesture.pending){
             auto old=gesture.mode;
             if(gesture.tick(GetTickCount())!=old||(!freezeAttempted&&gesture.mode==Gesture::photo))
@@ -500,7 +441,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         if(closing)DestroyWindow(win);return 0;
     }
     case WM_DESTROY: Relay::stop();if(Relay::copier.joinable())Relay::copier.join();
-        if(hook)UnhookWindowsHookEx(hook);
+        if(armed)cancelSelection();
         Shell_NotifyIconW(NIM_DELETE,&tray);
         PostQuitMessage(0);return 0;
     }
@@ -508,19 +449,17 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
     HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\HoldShot.Win.SingleInstance.v1");
-    if(mutex&&GetLastError()==ERROR_ALREADY_EXISTS){
-        auto h=FindWindowW(cls,nullptr);
+    DWORD err=GetLastError();
+    HWND previous=FindWindowW(cls,nullptr);
+    if(!canStart(mutex!=nullptr,err==ERROR_ALREADY_EXISTS,previous!=nullptr)){
         DWORD_PTR active=0;
-        if(h){
-            ShowWindowAsync(h,SW_RESTORE);SetForegroundWindow(h);
-            SendMessageTimeoutW(h,versionQuery,0,0,SMTO_ABORTIFHUNG,700,&active);
-        }
-        if(active!=buildNumber){
+        if(previous&&SendMessageTimeoutW(previous,versionQuery,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,450,&active)&&active==buildNumber){
+            ShowWindowAsync(previous,SW_RESTORE);SetForegroundWindow(previous);
+        }else if(!wcsstr(GetCommandLineW(),L"--login")){
             english=pref(L"english",0)==1;
-            MessageBoxW(nullptr,tr(L"已有其他版本运行或未响应。请先保存录屏，从托盘退出原程序，再打开 HoldShot 3.0.2。",
-                L"Another version is running or not responding. Save any recording, quit from the tray, and reopen HoldShot 3.0.2."),title,MB_ICONINFORMATION|MB_TOPMOST);
+            MessageBoxW(nullptr,tr(L"检测到旧窗口或无法确认启动状态。为避免重复运行，本次已取消。",L"Existing window or unavailable instance lock. Startup cancelled."),title,MB_ICONINFORMATION);
         }
-        CloseHandle(mutex);return 0;
+        if(mutex)CloseHandle(mutex);return 0;
     }
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);
@@ -537,7 +476,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
     if(!win)return 1;
     DWORD round=2;DwmSetWindowAttribute(win,33,&round,sizeof(round));
     MARGINS margin{1,1,1,1};DwmExtendFrameIntoClientArea(win,&margin);
-    SetPropW(win,L"MWRelayNative",reinterpret_cast<HANDLE>(1));init();Blank::start();Relay::initRelay();if(!wcsstr(GetCommandLineW(),L"--login"))ShowWindow(win,SW_SHOW);UpdateWindow(win);
+    SetPropW(win,L"MWRelayNative",reinterpret_cast<HANDLE>(1));init();Relay::initRelay();if(!wcsstr(GetCommandLineW(),L"--login"))ShowWindow(win,SW_SHOW);UpdateWindow(win);
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){
         if(msg.message==WM_KEYDOWN && msg.wParam==VK_ESCAPE && (msg.hwnd==win||IsChild(win,msg.hwnd))){
@@ -546,7 +485,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
         if(IsWindowVisible(win)&&IsDialogMessageW(win,&msg))continue;
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
-    Blank::stop();
+    if(Relay::pendingScan.valid())Relay::pendingScan.wait();
     if(movie.worker.joinable()){movie.stop=true;movie.worker.join();}
     if(mutex)CloseHandle(mutex);
     disposeBuffer();Gdiplus::GdiplusShutdown(token);CoUninitialize();return 0;
