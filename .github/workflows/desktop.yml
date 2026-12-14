@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           bash macos/build.sh
-          lipo -verify_arch arm64 x86_64 dist/HoldShot.app/Contents/MacOS/HoldShot
+          lipo dist/HoldShot.app/Contents/MacOS/HoldShot -verify_arch arm64 x86_64
           ditto -c -k --sequesterRsrc --keepParent dist/HoldShot.app dist/HoldShot-macOS-universal.zip
       - uses: actions/upload-artifact@v4
         with:
