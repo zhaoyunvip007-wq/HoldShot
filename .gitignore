@@ -8,3 +8,7 @@ dist/
 *.mp4
 
 /preview*.png
+
+share.txt
+.clipbridge/
+work/

@@ -43,7 +43,11 @@ done
 
 ## Windows x64
 
-Use a UCRT [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases) toolchain with Bash. The published executable uses the 20261202 toolchain. Set TOOLCHAIN to its unpacked root, or put its bin directory on PATH.
+The release job uses PowerShell 7 and MinGW-w64 GCC with windres and objdump on PATH. Run `./windows/build.ps1` for logic checks, isolated transfer tests and zip packaging. The fixture tests use PNG image bytes and opaque payload bytes for movie copying. MP4 structure is tested separately.
+
+## Optional Windows cross-build
+
+Use a UCRT [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases) toolchain with Bash. The alternate cross-build supports LLVM-MinGW. Set TOOLCHAIN to its unpacked root, or put its bin directory on PATH.
 
 ```sh
 TOOLCHAIN=/path/to/llvm-mingw bash windows/build.sh
@@ -67,8 +71,9 @@ On Windows, compare the pasted screenshot with the PNG while the clock changes, 
 
 Use Practice.html to check text selection, screenshot paste, countdown cancellation, a muted MP4, and both languages after reopening. For an audio test, use a consenting speaker and a local audio source. Confirm both sources during playback. Test display scaling and moving the window between screens on each target computer.
 
-### Windows 3.0.3 checks
 
-Check the import table for absence of SendInput and SetWindowsHookEx. After all legacy instances exit, test tray activation, quick drag, hold for video, cancel with Escape and right-click, 15-second timeout, dual displays, sleep and resume, and exit from tray. Verify absence of duplicated instances. Confirm Mac clipboard and recording transfers using disposable data.
+## Unified releases
 
-Build windows/relay_test.cpp in place of app.cpp with the same libraries, a console entry point and C++17. Run in an isolated directory with test fixtures work/transfer-test/frame.png and work/transfer-test/incoming.mp4. It does not touch the live clipboard.
+1. Change VERSION, run `python3 tools/version.py`, then commit the metadata and both platforms together. Update RELEASE.md with the notes for the new version.
+2. Push main or a release/* branch. The desktop workflow checks both versions and publishes two CI artifacts. Test the actual pair on private SMB, including sleep, disconnect, confirmation timeout, local capture and quitting.
+3. A vX.Y.Z-rc.N tag triggers a prerelease. A vX.Y.Z tag publishes a stable pair. Tags must match VERSION. Both jobs must succeed before the release job generates SHA256SUMS.txt and uploads both zip archives.

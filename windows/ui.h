@@ -10,7 +10,7 @@ struct ViewState {
     wstring status;
 };
 struct Hit {int id,x,y,w,h;const wchar_t *name;};
-constexpr int Help=201,MainToggle=202,DelayStart=210,AudioSwitch=214,OpenMovies=215,ExitApp=216,HideApp=217,Lang=218,WindowMode=219,RegionMode=220;
+constexpr int Help=201,MainToggle=202,DelayStart=210,AudioSwitch=214,OpenMovies=215,ExitApp=216,HideApp=217,Lang=218,WindowMode=219,RegionMode=220,LocalShots=221,Inbox=222;
 constexpr int W=440,H=364;
 const Hit controls[]={
  {MainToggle,297,18,107,44,tr(L"手势",L"Gestures")},
@@ -21,7 +21,9 @@ const Hit controls[]={
  {WindowMode,160,143,90,34,tr(L"锁定窗口",L"Window")},
  {RegionMode,250,143,90,34,tr(L"屏幕区域",L"Region")},
  {AudioSwitch,28,199,384,48,tr(L"系统声音和麦克风",L"System audio & mic")},
- {OpenMovies,28,253,384,48,tr(L"打开录屏文件夹",L"Open recordings")},
+ {LocalShots,151,255,79,44,tr(L"本机截图",L"Images")},
+ {OpenMovies,231,255,87,44,tr(L"本机录屏",L"Movies")},
+ {Inbox,319,255,89,44,tr(L"收件箱",L"Inbox")},
  {Help,20,315,40,40,tr(L"使用帮助",L"Help")},
  {Lang,66,317,72,36,L"English"},
  {ExitApp,226,317,82,36,tr(L"退出",L"Quit")},
@@ -68,7 +70,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     }
     if(!s.help){
         card(79,108);card(196,108);
-        if(s.hover==AudioSwitch||s.hover==OpenMovies)box(25,s.hover==AudioSwitch?199:253,390,48,11,0xF7F8FA);
+        if(s.hover==AudioSwitch)box(25,199,390,48,11,0xF7F8FA);
         line(72,133,401,133,1,divider);line(72,250,401,250,1,divider);
         int mint=0x149B78;
         for(int i:{-1,1})for(int j:{-1,1}){
@@ -108,8 +110,14 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
         txt(72,223,253,tr(L"系统声音和麦克风",L"System audio & mic"));toggle(223,s.sound,AudioSwitch);
         box(36,268,11,9,2.5,0x329CFA);box(36,271,22,14,3,0x329CFA);
         line(38,274,56,274,1.4,white);
-        txt(72,277,152,tr(L"录屏文件夹",L"Recordings"));txt(236,277,146,L"HoldShot",14,muted,2);
-        line(395,273,399,277,1.6,0xA0A2A9);line(399,277,395,281,1.6,0xA0A2A9);
+        txt(72,277,76,tr(L"文件",L"Files"));
+        auto link=[&](int id,int x,int w,const wchar_t* label){
+            box(x,261,w,32,9,s.hover==id?0xD6E8FF:0xEDF4FD);
+            txt(x,277,w,label,14,blue,1,true);
+        };
+        link(LocalShots,154,72,tr(L"截图",L"Images"));
+        link(OpenMovies,234,80,tr(L"录屏",L"Movies"));
+        link(Inbox,322,82,tr(L"收件箱",L"Inbox"));
     }else{
         card(79,225);
         auto helpRow=[&](int y,const wchar_t* label,const wstring& body){

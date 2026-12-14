@@ -1,5 +1,9 @@
-# HoldShot 3.0.3 Windows test build
+# HoldShot 3.0.4 · Release candidate
 
-Keep this offline while older instances remain. This build uses an explicit selection window. Click the tray icon to start, drag for an image or hold for 1.2 seconds and drag for video. Right-click or press Escape to cancel. Right-click the tray for settings. The Mac app is unchanged.
+[Downloads for Windows and macOS](https://github.com/zhaoyunvip007-wq/HoldShot/releases) · [Build](BUILD.md)
 
-Isolated tests passed. Live capture, clipboard delivery and cross-device operation are pending. Use only a trusted private share. Receiving changes the clipboard. Sent movies stay in the shared inbox.
+Download both archives from the same release, verify the SHA-256 sums, quit previous versions and extract the files. Windows 11 x64 builds are unsigned. The universal macOS 15+ app is ad hoc signed and not notarized.
+
+On Windows, click the tray icon before dragging to capture. On Mac, grant accessibility and screen recording permissions and hold for 0.4 seconds before dragging. Hold for 1.2 seconds to record. The settings window links to screenshots, videos and the shared inbox.
+
+For transfers choose a dedicated SMB share root in the Windows tray, then set the same smb://host/share in the Mac status menu. Use only a share restricted to trusted devices. Both apps need read and write access. On Mac, reconnect the share after a Windows restart if prompted. When both devices show online, use Ctrl+Alt+S or Control+Option+S to send. Receiving replaces clipboard contents. Auto-send and auto-save default off. The latest text or image transfer waits 30 seconds for clipboard confirmation. Expired files are cleaned while the apps run. Movies remain in Exchange/HoldShot. Check for updates from the tray or status menu to open the releases page.

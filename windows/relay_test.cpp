@@ -4,6 +4,7 @@ int main(){
  ULONG_PTR token=0;Gdiplus::GdiplusStartupInput input;
  assert(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok);
  {
+ assert(parseTag(R"({"tag_name":"v3.0.4"})")==30004&&parseTag("{}")==0);
  namespace fs=std::filesystem;
  Relay::root=fs::absolute("work")/Relay::unique();Relay::wire=Relay::root/".clipbridge";
  fs::create_directories(Relay::wire);
@@ -44,6 +45,10 @@ int main(){
  auto pulse=Relay::scan(Relay::wire,true);assert(pulse.peer&&pulse.connected);
  Relay::deliver(std::move(pulse));Relay::publish(data,true);
  auto receipt=Relay::pending;
+ Relay::put(Relay::wire/"HS-Mac-wrong.ok",b);
+ Relay::deliver(Relay::scan(Relay::wire,false));assert(Relay::pending==receipt);
+ Relay::deadline=0;Relay::deliver(Relay::scan(Relay::wire,false));assert(Relay::pending.empty());
+ Relay::publish(data,true);receipt=Relay::pending;
  assert(receipt.wstring().find(L"HS-Mac-")==0);
  auto sent=receipt;sent.replace_extension(".png");assert(fs::exists(Relay::wire/sent));
  Relay::put(Relay::wire/receipt,Relay::Bytes{'1'});

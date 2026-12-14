@@ -55,7 +55,7 @@ ULONGLONG deadline=0;
 wstring summary=L"等待连接";
 void publish(const Bytes& b,bool image){
  if(!ready()||b.empty()||(image?!png(b):b.size()>262144))throw 1;
- if(!pending.empty()&&GetTickCount64()<deadline)throw 1;
+ // Keep the status for the latest request. Unique online messages remain independent.
  auto file=online ? (L"HS-Mac-"+unique()+(image?L".png":L".txt")) : wstring(image?L"toMac.png":L"toMac.txt");
  if(!online)fs::remove(wire/(image?L"toMac.txt":L"toMac.png"));
  put(wire/file,b);
@@ -141,7 +141,7 @@ void reveal(){
  }}catch(...){note(L"保存失败，请检查共享");}
 }
 struct Result{
- fs::path incoming,video;
+ fs::path incoming,video,source;
  std::vector<fs::path> ack;
  bool peer=false,connected=false;
  Bytes data;
@@ -152,7 +152,7 @@ struct Result{
 };
 std::future<Result> pendingScan;
 Result scan(fs::path folder,bool moviesDue){
- Result r;
+ Result r;r.source=folder;
  try{
   if(!plain(folder)||!plain(folder.parent_path()))return r;
   r.connected=true;
@@ -200,7 +200,7 @@ Result scan(fs::path folder,bool moviesDue){
 }
 void deliver(Result r){
  try{
-  if(!enabled)return;
+  if(!enabled||r.source!=wire)return;
   online=r.peer;
   if(!pending.empty()){
    bool ok=std::find(r.ack.begin(),r.ack.end(),pending)!=r.ack.end();
@@ -253,7 +253,7 @@ void schedule(){
 }
 void stop(){
  if(hot)UnregisterHotKey(win,send);hot=false;KillTimer(win,33);enabled=false;pending.clear();online=false;summary=L"等待连接";
- if(guard){CloseHandle(guard);guard=nullptr;}
+ lastImage.clear();lastFile.clear();if(guard){CloseHandle(guard);guard=nullptr;}
 }
 void start(){
  if(root.empty())return;

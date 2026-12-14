@@ -51,7 +51,7 @@ class Bridge:NSObject {
  var waiting:URL?
  var expires=Date.distantPast
  func publish(_ data:Data,_ kind:String)throws{
-  if waiting != nil && expires>Date(){throw CocoaError(.fileWriteUnknown)}
+  // Keep the status for the latest transfer.
   let id=peer ? "HS-Win-"+UUID().uuidString : "toWin"
   let dest=root.appendingPathComponent(id+"."+kind)
   if !peer {
@@ -187,7 +187,7 @@ class Bridge:NSObject {
     guard validPNG(bytes) else{status("图片不支持");return false}
     try publish(bytes,"png")
    }
- 
+
    return true
   }catch{status("发送失败");return false}
  }
@@ -236,7 +236,7 @@ class Bridge:NSObject {
   checkReceipt()
   guard available() else{status("共享未连接");return}
   reconnectTried=false
-  if summary=="共享未连接"{status("共享已连接")}
+  if summary=="共享未连接" || summary=="未连接"{status("共享已连接")}
   if Date()>=nextHeartbeat {
    nextHeartbeat=Date().addingTimeInterval(4)
    try? Data([49]).write(to:root.appendingPathComponent("Mac.live"),options:.atomic)

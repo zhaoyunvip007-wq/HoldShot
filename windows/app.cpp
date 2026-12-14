@@ -397,6 +397,17 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
 
         case SHOW:show();break;
         case 821:checkUpdate();break;
+        case Inbox:
+            try{
+                if(!Relay::enabled){MessageBoxW(win,tr(L"请在托盘右键菜单中开启跨设备传输。",L"Enable transfer in the tray menu first."),title,MB_OK);break;}
+                if(Relay::enabled){
+                    auto dir=Relay::inbox(false,false).parent_path();
+                    Relay::inbox(false,true);
+                    ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+                }
+            }catch(...){Relay::note(L"共享目录不可用");}
+            break;
+        case LocalShots:
         case 820:{auto dir=folder(FOLDERID_Pictures);if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);break;}
         case FOLDER:{auto dir=folder();if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);else MessageBoxW(win,tr(L"无法打开视频文件夹。",L"Cannot open the Videos folder."),title,MB_ICONWARNING);break;}
         case STOP:stop();break;
@@ -480,7 +491,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
     if(!win)return 1;
     DWORD round=2;DwmSetWindowAttribute(win,33,&round,sizeof(round));
     MARGINS margin{1,1,1,1};DwmExtendFrameIntoClientArea(win,&margin);
-    SetPropW(win,L"MWRelayNative",reinterpret_cast<HANDLE>(1));init();Relay::initRelay();if(!wcsstr(GetCommandLineW(),L"--login"))ShowWindow(win,SW_SHOW);UpdateWindow(win);
+    init();Relay::initRelay();if(!wcsstr(GetCommandLineW(),L"--login"))ShowWindow(win,SW_SHOW);UpdateWindow(win);
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){
         if(msg.message==WM_KEYDOWN && msg.wParam==VK_ESCAPE && (msg.hwnd==win||IsChild(win,msg.hwnd))){
