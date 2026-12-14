@@ -10,6 +10,7 @@ int main(){
  assert(!Relay::capture("work/transfer-test/frame.png"));Relay::enabled=true;
  Relay::Bytes b={'o','k'};Relay::publish(b,false);
  assert(Relay::read(Relay::wire/"toMac.txt",10)==b);
+ Relay::pending.clear();
  assert(Relay::capture("work/transfer-test/frame.png"));
  assert(!fs::exists(Relay::wire/"toMac.txt"));
  assert(Relay::read(Relay::wire/"toMac.png",16777216)==Relay::read("work/transfer-test/frame.png",16777216));
@@ -39,6 +40,16 @@ int main(){
  assert(!Relay::scan(Relay::wire,false).bitmap);
  Relay::put(incoming,data);assert(Relay::scan(Relay::wire,false).bitmap);
  fs::remove(incoming);
+ Relay::pending.clear();Relay::put(Relay::wire/"Mac.live",b);
+ auto pulse=Relay::scan(Relay::wire,true);assert(pulse.peer&&pulse.connected);
+ Relay::deliver(std::move(pulse));Relay::publish(data,true);
+ auto receipt=Relay::pending;
+ assert(receipt.wstring().find(L"HS-Mac-")==0);
+ auto sent=receipt;sent.replace_extension(".png");assert(fs::exists(Relay::wire/sent));
+ Relay::put(Relay::wire/receipt,Relay::Bytes{'1'});
+ Relay::deliver(Relay::scan(Relay::wire,false));assert(Relay::pending.empty());
+ Relay::put(Relay::wire/"HS-Win-123.png",data);
+ auto posted=Relay::scan(Relay::wire,false);assert(posted.pic&&posted.bitmap);
  }
  Gdiplus::GdiplusShutdown(token);
  puts("OK: text, PNG x25, MP4, expiry, save, truncated, oversized dimensions and bytes, recovery");

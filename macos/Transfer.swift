@@ -9,8 +9,19 @@ private var server:URL? {
        url.pathComponents.count==2,![".","..","/",""].contains(url.lastPathComponent) else{return nil}
  return url
 }
-private var root:URL {
- URL(fileURLWithPath:"/Volumes",isDirectory:true).appendingPathComponent(server?.lastPathComponent ?? "unconfigured").appendingPathComponent(".clipbridge")
+private var mountedRoot:URL?
+private var root:URL {mountedRoot ?? URL(fileURLWithPath:"/Volumes/.holdshot-disconnected/.clipbridge")}
+private func resolveMount(_ server:URL)->URL?{
+ let keys:[URLResourceKey]=[.volumeURLForRemountingKey,.volumeIsLocalKey]
+ let volumes=fm.mountedVolumeURLs(includingResourceValuesForKeys:keys,options:[]) ?? []
+ for v in volumes where v.path.hasPrefix("/Volumes/") {
+  guard let info=try? v.resourceValues(forKeys:Set(keys)),info.volumeIsLocal==false,
+        let remote=info.volumeURLForRemounting,remote.scheme=="smb",
+        remote.host?.lowercased()==server.host?.lowercased(),
+        remote.lastPathComponent.lowercased()==server.lastPathComponent.lowercased() else{continue}
+  return v.appendingPathComponent(".clipbridge",isDirectory:true)
+ }
+ return nil
 }
 private var key:EventHotKeyRef?
 let maxPNG=16*1024*1024
@@ -33,14 +44,48 @@ class Bridge:NSObject {
  var runningOld:Bool {!NSRunningApplication.runningApplications(withBundleIdentifier:"local.mwrelay.desktop").isEmpty}
  var ready:Bool {!paused && !runningOld && available()}
  var lastVideo=""
+ var nextHeartbeat=Date.distantPast
+ var reconnectAt=Date.distantPast
+ var reconnectTried=false
+ var peer=false
+ var waiting:URL?
+ var expires=Date.distantPast
+ func publish(_ data:Data,_ kind:String)throws{
+  if waiting != nil && expires>Date(){throw CocoaError(.fileWriteUnknown)}
+  let id=peer ? "HS-Win-"+UUID().uuidString : "toWin"
+  let dest=root.appendingPathComponent(id+"."+kind)
+  if !peer {
+   let other=root.appendingPathComponent(kind=="png" ? "toWin.txt":"toWin.png")
+   if fm.fileExists(atPath:other.path){try fm.removeItem(at:other)}
+  }
+  try data.write(to:dest,options:.atomic)
+  waiting=root.appendingPathComponent(id+".ok")
+  expires=Date().addingTimeInterval(30)
+  status(peer ? "等待 Windows 确认":"未检测到 Windows，等待确认")
+ }
+ func acknowledge(_ url:URL){
+  if url.lastPathComponent.hasPrefix("HS-Mac-"){
+   let receipt=url.deletingPathExtension().appendingPathExtension("ok")
+   try? Data([49]).write(to:receipt,options:.atomic)
+  }
+  try? fm.removeItem(at:url)
+ }
+ func checkReceipt(){
+  guard let ack=waiting else{return}
+  if ack.lastPathComponent.hasPrefix("HS-Win-") && available() && fm.fileExists(atPath:ack.path){
+   status("Windows 已接收");try? fm.removeItem(at:ack);waiting=nil
+  }else if Date()>=expires{status("超时，未获确认");waiting=nil}
+ }
+
  var copying=false
  var receipt:NSPanel?
  var receiptFile:URL?
  var receiptData:Data?
  var hideTask:DispatchWorkItem?
  func inbox(_ side:String,_ kind:String="视频")throws->URL{
+  guard available() else{throw CocoaError(.fileNoSuchFile)}
   var folder=root.deletingLastPathComponent()
-  for segment in ["Exchange","06 MW Relay",side+" 收件箱",kind]{
+  for segment in ["Exchange","HoldShot",side+" 收件箱",kind]{
    folder=folder.appendingPathComponent(segment,isDirectory:true)
    if !fm.fileExists(atPath:folder.path){try fm.createDirectory(at:folder,withIntermediateDirectories:false)}
    let flags=try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
@@ -89,6 +134,10 @@ class Bridge:NSObject {
   let on=sender.state != .on
   UserDefaults.standard.set(on,forKey:"saveReceived");sender.state=on ? .on:.off
  }
+ @objc func openReceived(){
+  guard available() else{if server==nil{configure()}else{mount()};return}
+  do{NSWorkspace.shared.open(try inbox("Mac","截图").deletingLastPathComponent())}catch{status("无法打开")}
+ }
  @objc func openImages(){
   do{guard available() else{status("未连接");return};NSWorkspace.shared.open(try inbox("Mac","截图"))}catch{status("无法打开")}
  }
@@ -136,9 +185,7 @@ class Bridge:NSObject {
     guard (try file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max)<=maxPNG else{status("截图过大");return false}
     let bytes=try Data(contentsOf:file)
     guard validPNG(bytes) else{status("图片不支持");return false}
-    try? fm.removeItem(at:root.appendingPathComponent("toWin.txt"))
-    try bytes.write(to:root.appendingPathComponent("toWin.png"),options:.atomic)
-    status("截图已投递")
+    try publish(bytes,"png")
    }
  
    return true
@@ -147,7 +194,7 @@ class Bridge:NSObject {
  func status(_ s:String){summary=s}
  func available()->Bool {
   var d:ObjCBool=false
-  return server != nil && fm.fileExists(atPath:root.path,isDirectory:&d) && d.boolValue && (try? root.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink)==false
+  return mountedRoot != nil && fm.fileExists(atPath:root.path,isDirectory:&d) && d.boolValue && (try? root.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink)==false
  }
  @objc func send(){
   if paused || runningOld{return}
@@ -169,45 +216,71 @@ class Bridge:NSObject {
    payload=Data(s.utf8)
   }
   do{
-   let other=root.appendingPathComponent(kind=="png" ? "toWin.txt":"toWin.png")
-   if fm.fileExists(atPath:other.path){try fm.removeItem(at:other)}
-   try payload.write(to:root.appendingPathComponent("toWin."+kind),options:.atomic)
-   status(kind=="png" ? "截图已投递":"文字已投递")
+   try publish(payload,kind)
   }catch{status("发送失败")}
  }
  @objc func tick(){
   guard !paused else{return}
-  if runningOld{stop();status("请退出旧版 MW Relay");return}
-  guard available() else{status("未连接");return}
-  if summary=="未连接"{status("已连接")}
+  if runningOld{stop();status("请退出旧版传输程序");return}
+  if !available(){
+   peer=false
+   if let srv=server,Date()>=reconnectAt {
+    reconnectAt=Date().addingTimeInterval(8)
+    mountedRoot=resolveMount(srv)
+    if !available() && !reconnectTried && mountedRoot==nil {
+     reconnectTried=true
+     NSWorkspace.shared.open(srv)
+    }
+   }
+  }
+  checkReceipt()
+  guard available() else{status("共享未连接");return}
+  reconnectTried=false
+  if summary=="共享未连接"{status("共享已连接")}
+  if Date()>=nextHeartbeat {
+   nextHeartbeat=Date().addingTimeInterval(4)
+   try? Data([49]).write(to:root.appendingPathComponent("Mac.live"),options:.atomic)
+   let live=root.appendingPathComponent("Windows.live")
+   peer=((try? live.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate)?.timeIntervalSinceNow ?? -60) > -16
+  }
   do{try accept()}catch{status("检查目录权限")}
-  for name in ["toWin.txt","toMac.txt","toWin.png","toMac.png"]{
+  guard let list=try? fm.contentsOfDirectory(atPath:root.path) else{status("无法读取共享");return}
+  for name in list{
+   let modern=name.hasPrefix("HS-Mac-") || name.hasPrefix("HS-Win-")
+   if modern && name.hasSuffix(".ok"){
+    let f=root.appendingPathComponent(name)
+    if let stamp=try? f.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,stamp.timeIntervalSinceNow < -60 {try? fm.removeItem(at:f)}
+    continue
+   }
+   if !(modern && (name.hasSuffix(".png") || name.hasSuffix(".txt"))) && !["toWin.txt","toMac.txt","toWin.png","toMac.png"].contains(name){continue}
    let url=root.appendingPathComponent(name)
    guard let v=try? url.resourceValues(forKeys:[.contentModificationDateKey,.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey]),v.isRegularFile==true,v.isSymbolicLink != true,let stamp=v.contentModificationDate,let size=v.fileSize else{continue}
    if stamp.timeIntervalSinceNow < -30 || stamp.timeIntervalSinceNow > 10 || size>(name.hasSuffix(".png") ? maxPNG:262144) {try? fm.removeItem(at:url);continue}
-   if name.hasPrefix("toWin.") || paused {continue}
-   if name=="toMac.png"{
+   if name.hasPrefix("toWin.") || name.hasPrefix("HS-Win-") || paused {continue}
+   if name.hasSuffix(".png"){
     guard let data=try? Data(contentsOf:url),validPNG(data),let rep=NSBitmapImageRep(data:data),
           fits(rep.pixelsWide,rep.pixelsHigh) else{try? fm.removeItem(at:url);status("无效截图");continue}
     let clip=NSPasteboardItem()
     guard clip.setData(data,forType:.png) else{continue}
     if let tiff=rep.tiffRepresentation{clip.setData(tiff,forType:.tiff)}
     NSPasteboard.general.clearContents()
-    if NSPasteboard.general.writeObjects([clip]){try? fm.removeItem(at:url);status("已收到截图");received(data,nil)}
+    if NSPasteboard.general.writeObjects([clip]){acknowledge(url);status("已收到截图");received(data,nil)}
     continue
    }
    if let s=try? String(contentsOf:url,encoding:.utf8),!s.isEmpty,!s.contains("\0"){
     let pb=NSPasteboard.general
     pb.clearContents()
-    if pb.setString(s,forType:.string){try? fm.removeItem(at:url);status("已收到")}
+    if pb.setString(s,forType:.string){acknowledge(url);status("已收到")}
    }
   }
  }
  func start(){
   guard server != nil, (prefs.object(forKey:"relayEnabled") as? Bool ?? true) else{return}
-  guard !runningOld else{status("请退出旧版 MW Relay");return}
+  guard !runningOld else{status("请退出旧版传输程序");return}
   guard paused else{return}
   paused=false
+  mountedRoot=server.flatMap(resolveMount)
+  nextHeartbeat = .distantPast;reconnectAt = .distantPast;reconnectTried=false
   var spec=EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
   let h=InstallEventHandler(GetApplicationEventTarget(),{ _,event,_ in
    guard let event=event else{return OSStatus(eventNotHandledErr)}
@@ -224,7 +297,7 @@ class Bridge:NSObject {
   timer?.invalidate();timer=nil;paused=true
   if let k=key{UnregisterEventHotKey(k);key=nil}
   if let h=handler{RemoveEventHandler(h);handler=nil}
-  dismissReceipt();status("未开启")
+  mountedRoot=nil;peer=false;waiting=nil;dismissReceipt();status("未开启")
  }
  @objc func toggle(){
   prefs.set(paused,forKey:"relayEnabled")
@@ -239,7 +312,9 @@ class Bridge:NSObject {
   guard let u=URL(string:field.stringValue),u.scheme=="smb",u.user==nil,u.password==nil,u.host != nil,u.pathComponents.count==2,![".","..","/",""].contains(u.lastPathComponent) else{status("地址无效");return}
   stop();prefs.set(u.absoluteString,forKey:"relayShare");prefs.set(true,forKey:"relayEnabled");mount();start()
  }
- @objc func mount(){if let url=server{NSWorkspace.shared.open(url)}}
+ @objc func mount(){
+  if let url=server{mountedRoot=resolveMount(url);reconnectTried=true;reconnectAt=Date().addingTimeInterval(2);NSWorkspace.shared.open(url)}
+ }
  func appendMenu(_ menu:NSMenu){
   func add(_ s:String,_ sel:Selector,_ checked:Bool=false){
    let entry=NSMenuItem(title:s,action:sel,keyEquivalent:"")
@@ -248,6 +323,7 @@ class Bridge:NSObject {
   menu.addItem(.separator())
   add("跨设备传输 · "+summary,#selector(toggle),!paused)
   if !paused{
+   menu.addItem(withTitle:peer ? "Windows 在线":"未检测到 Windows 在线",action:nil,keyEquivalent:"")
    add(key==nil ? "发送剪贴板到 Windows":"发送剪贴板到 Windows    ⌃⌥S",#selector(send))
    add("自动发送截图",#selector(changeAuto(_:)),automatic)
    add("自动保存收到的截图",#selector(saveToggle(_:)),prefs.bool(forKey:"saveReceived"))

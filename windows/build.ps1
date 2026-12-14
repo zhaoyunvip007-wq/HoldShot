@@ -6,7 +6,7 @@ function Invoke-Checked([string]$exe,[string[]]$flags) {
 }
 New-Item -ItemType Directory -Force dist,dist/package,dist/work/transfer-test | Out-Null
 $package='dist/package'
-$libs='mfplat','mfreadwrite','mfuuid','ksuser','comctl32','user32','shell32','advapi32','gdiplus','dwmapi','gdi32','ole32','uuid' | ForEach-Object {"-l$_"}
+$libs='mfplat','mfreadwrite','mfuuid','ksuser','comctl32','user32','shell32','advapi32','gdiplus','dwmapi','gdi32','ole32','uuid','winhttp' | ForEach-Object {"-l$_"}
 $common=@('-std=c++17','-static','-Os','-s','-DUNICODE','-D_UNICODE','-finput-charset=UTF-8','-fexec-charset=UTF-8')
 foreach($case in 'test','layout_test','muted_test'){
   Invoke-Checked 'g++.exe' ($common+@("windows/$case.cpp",'-o',"dist/$case.exe"))

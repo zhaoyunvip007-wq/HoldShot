@@ -45,12 +45,11 @@ struct SettingsView: View {
                         .labelsHidden().disabled(!model.canChangeAudio)
                 }
                 rule
-                Button(action:model.openFolder) {
-                    row("folder.fill",.blue,tr("录屏文件夹","Recordings")) {
-                        Text("HoldShot").foregroundStyle(.secondary)
-                        Image(systemName:"chevron.right").foregroundStyle(.tertiary)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                row("folder.fill",.blue,tr("文件","Files")) {
+                    Button(tr("截图","Images"),action:model.openShots)
+                    Button(tr("录屏","Movies"),action:model.openFolder)
+                    Button(tr("收件箱","Inbox")) { bridge.openReceived() }
+                }
             }
         }
     }

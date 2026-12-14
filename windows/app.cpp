@@ -51,11 +51,12 @@ void update(){
     wcsncpy_s(tray.szTip,tip.c_str(),_TRUNCATE);Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
 #include "relay.h"
+#include "update.h"
 void message(wstring s,int duration=2100,wstring file={}){
     toast=s;savedPath=file;
     bool automatic=false;relayButton=!file.empty()&&relayReady(automatic);
     if(relayButton&&automatic&&file.size()>4&&file.substr(file.size()-4)==L".png"&&relaySend(file)){
-        relayButton=false;toast=tr(L"截图已提交传输",L"Screenshot queued");
+        relayButton=false;toast=tr(L"已发送，等待确认",L"Screenshot queued");
     }
     auto style=GetWindowLongPtrW(notice,GWL_EXSTYLE);
     SetWindowLongPtrW(notice,GWL_EXSTYLE,file.empty()?style|WS_EX_TRANSPARENT:style&~WS_EX_TRANSPARENT);
@@ -221,7 +222,7 @@ void popup(){
         item(PAUSE,paused?tr(L"恢复手势",L"Resume"):tr(L"暂停手势",L"Pause"));
     }else if(state==wait3||state==recording||state==starting)item(STOP,state==wait3?tr(L"取消录屏",L"Cancel"):tr(L"停止并保存",L"Stop and save"));
     if(state==idle&&!paused)item(CaptureOnce,tr(L"截图或录屏",L"Capture or record"));
-    Relay::menu(m);item(FOLDER,tr(L"打开录屏文件夹",L"Open recordings"));AppendMenuW(m,MF_SEPARATOR,0,nullptr);item(QUIT,tr(L"退出",L"Quit"));
+    Relay::menu(m);item(820,tr(L"本机截图文件夹",L"Local screenshots"));item(821,tr(L"检查更新…",L"Check for updates…"));item(FOLDER,tr(L"打开录屏文件夹",L"Open recordings"));AppendMenuW(m,MF_SEPARATOR,0,nullptr);item(QUIT,tr(L"退出",L"Quit"));
     POINT p;GetCursorPos(&p);SetForegroundWindow(win);menuOpen=true;
     int cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,win,nullptr);
     menuOpen=false;DestroyMenu(m);PostMessageW(win,WM_NULL,0,0);
@@ -237,7 +238,7 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
             auto path=savedPath;savedPath.clear();
             RECT box{};GetClientRect(h,&box);
             if(relayButton&&GET_X_LPARAM(l)>=box.right-u(140)){
-                message(relaySend(path)?tr(L"已提交传输",L"Queued"):tr(L"发送失败，请检查传输设置",L"Check transfer settings"));return 0;
+                message(relaySend(path)?tr(L"已提交，等待确认",L"Queued"):tr(L"发送失败，请检查传输设置",L"Check transfer settings"));return 0;
             }
             auto item=ILCreateFromPathW(path.c_str());
             auto status=item?SHOpenFolderAndSelectItems(item,0,nullptr,0):E_FAIL;
@@ -365,6 +366,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         }
         layoutUI();return 0;
     }
+    case WM_APP+91:showUpdate(w);return 0;
     case Relay::finished: Relay::note(w?L"录屏已投递":L"发送失败");return 0;
     case WM_HOTKEY:if(w==Relay::send)Relay::fromClipboard();return 0;
     case WM_CLOSE:ShowWindow(win,SW_HIDE);return 0;
@@ -394,6 +396,8 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         case OpenMovies:PostMessageW(win,WM_COMMAND,FOLDER,0);break;
 
         case SHOW:show();break;
+        case 821:checkUpdate();break;
+        case 820:{auto dir=folder(FOLDERID_Pictures);if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);break;}
         case FOLDER:{auto dir=folder();if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);else MessageBoxW(win,tr(L"无法打开视频文件夹。",L"Cannot open the Videos folder."),title,MB_ICONWARNING);break;}
         case STOP:stop();break;
         }return 0;
@@ -485,6 +489,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
         if(IsWindowVisible(win)&&IsDialogMessageW(win,&msg))continue;
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
+    if(updateWorker.joinable())updateWorker.join();
     if(Relay::pendingScan.valid())Relay::pendingScan.wait();
     if(movie.worker.joinable()){movie.stop=true;movie.worker.join();}
     if(mutex)CloseHandle(mutex);

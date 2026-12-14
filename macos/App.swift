@@ -200,8 +200,24 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             if running { add(tr("打开试用网页","Practice"),#selector(practice)) }
         }
         bridge.appendMenu(menu)
+        add(tr("检查更新…","Check for updates…"),#selector(checkUpdate))
         menu.addItem(.separator())
         add(tr("退出 HoldShot","Quit HoldShot"),#selector(quit))
+    }
+    @objc func checkUpdate(){
+        let api=URL(string:"https://api.github.com/repos/zhaoyunvip007-wq/HoldShot/releases/latest")!
+        let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? ""
+        URLSession.shared.dataTask(with:api){data,_,_ in
+            let json=data.flatMap{try? JSONSerialization.jsonObject(with:$0) as? [String:Any]}
+            let version=(json?["tag_name"] as? String)?.dropFirst().split(separator:"-").first.map(String.init)
+            DispatchQueue.main.async{
+                let alert=NSAlert()
+                alert.messageText="HoldShot "+current
+                alert.informativeText=version.map{current.compare($0,options:.numeric) == .orderedAscending ? "有新版可用 · "+$0 : "当前正式版 · "+$0} ?? "无法连接 GitHub"
+                alert.addButton(withTitle:"打开发布页");alert.addButton(withTitle:"关闭")
+                if alert.runModal() == .alertFirstButtonReturn{NSWorkspace.shared.open(URL(string:"https://github.com/zhaoyunvip007-wq/HoldShot/releases")!)}
+            }
+        }.resume()
     }
     @objc func toggle() { paused.toggle() }
     @objc func language() { english.toggle() }
