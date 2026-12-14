@@ -15,7 +15,7 @@ jobs:
         include:
           - os: windows-latest
             target: Windows11-x64
-          - os: macos-15
+          - os: macos-15-intel
             target: macOS-universal
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
