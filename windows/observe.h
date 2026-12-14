@@ -85,6 +85,7 @@ void observeHold(){
         ShowWindow(notice,SW_HIDE);frozen.reset();freezeAttempted=false;target={};
         screen=mi.rcMonitor;pos={hold.x,hold.y};area={hold.x,hold.y,hold.x,hold.y};
         gesture.start(hold.x,hold.y,hold.began,delay,holdSlop(scale));
+        if(!SetTimer(win,1,50,nullptr)){cancelSelection();return;}
         drawGuide();
         if(!frozen)cancelSelection();
         return;

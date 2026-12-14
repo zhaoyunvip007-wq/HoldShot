@@ -1,9 +1,11 @@
-# HoldShot 3.0.5 · Release candidate
+# HoldShot 3.1.0 · Wire preview
 
-[Downloads for Windows and macOS](https://github.com/zhaoyunvip007-wq/HoldShot/releases) · [Build](BUILD.md)
+Use matching preview builds on macOS 15+ and Windows 11 x64. Quit the old pair first and retain both original apps for rollback. The Mac build is ad hoc signed and not notarized. The Windows binary is unsigned.
 
-Download both archives from the same release, verify the SHA-256 sums, quit previous versions and extract the files. Windows 11 x64 builds are unsigned. The universal macOS 15+ app is ad hoc signed and not notarized.
+Enable Wire on Windows, then on the Mac. Pair on a trusted LAN. If mDNS discovery is unavailable, enter the Windows IPv4 address on the Mac. Confirm only if both six-digit codes match. Pairing grants the other device access to write clipboard data and deliver videos. Each side stores one key in the OS credential store. Forget the pairing on both sides to reset it. No SMB polling or offline forwarding.
 
-On Windows, hold still on blank space for 0.4 seconds and drag when the green crosshair appears. Other apps still receive the mouse input. For controls and files, use Capture or the tray icon. On Mac, allow screen recording and hold on blank space for 0.4 seconds before dragging. HoldShot uses a mouse-only AppKit monitor, with no Accessibility requirement. Use Check screen access if the app cannot see your display. Hold for 1.2 seconds to record. The settings window links to screenshots, videos and the shared inbox.
+Use Control+Option+S or Ctrl+Alt+S to send clipboard content. The Mac speed button and Windows Wire status area measure 100 small round trips. These timings exclude clipboard rendering. Local inboxes live under ~/Exchange/HoldShot and %LOCALAPPDATA%\\HoldShot\\Exchange\\HoldShot.
 
-For transfers choose a dedicated SMB share root in the Windows tray, then set the same smb://host/share in the Mac status menu. Use only a share restricted to trusted devices. Both apps need read and write access. On Mac, reconnect the share after a Windows restart if prompted. When both devices show online, use Ctrl+Alt+S or Control+Option+S to send. Receiving replaces clipboard contents. Auto-send and auto-save default off. The latest text or image transfer waits 30 seconds for clipboard confirmation. Expired files are cleaned while the apps run. Movies remain in Exchange/HoldShot. Check for updates from the tray or status menu to open the releases page.
+Hold for 0.4 s on Mac or press Alt+Q on Windows and drag. Windows tries Ctrl+Alt+A if Alt+Q is busy. Hold still for 1.2 s for recording. Drag the saved image thumbnail to a file drop target, pin it, run system OCR, mark rectangles on a copy or locate the file. Right-click a Windows pin to close.
+
+[Build](BUILD.md) · [Licenses](WIRE-LICENSES.txt)

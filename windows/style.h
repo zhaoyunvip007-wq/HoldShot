@@ -43,18 +43,26 @@ HDC buffer=nullptr;
 HGDIOBJ previous=nullptr;
 HBITMAP pixels=nullptr;
 bool repaint=true;
+DWORD* surfaceBits=nullptr;
 void disposeBuffer(){
     if(buffer){SelectObject(buffer,previous);DeleteObject(pixels);DeleteDC(buffer);buffer=nullptr;}
 }
 void render(HDC dc){
     if(!buffer){
         buffer=CreateCompatibleDC(dc);
-        pixels=CreateCompatibleBitmap(dc,u(W),u(H));previous=SelectObject(buffer,pixels);repaint=true;
+        BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth=u(W);info.bmiHeader.biHeight=-u(H);info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
+        pixels=CreateDIBSection(dc,&info,DIB_RGB_COLORS,(void**)&surfaceBits,nullptr,0);previous=SelectObject(buffer,pixels);repaint=true;
     }
     if(!repaint)return;
     repaint=false;
     {Surface painter(buffer,scale);scene(painter,ui);}
     DrawIconEx(buffer,u(18),u(14),icon,u(50),u(50),0,nullptr,DI_NORMAL);
+    GdiFlush();
+    if(surfaceBits)for(int i=0;i<u(W)*u(H);i++){
+        DWORD rgb=surfaceBits[i]&0xffffff;
+        surfaceBits[i]=rgb==0x11151b ? 0xd90e1217 : rgb|0xff000000;
+    }
 }
 void refreshUI(){
     repaint=true;
@@ -81,10 +89,10 @@ void syncUI(){
     SetDlgItemTextW(win,RegionMode,tr(L"屏幕区域",L"Region"));
     SetDlgItemTextW(win,Lang,english?L"简体中文":L"English");
     SetDlgItemTextW(win,OpenMovies,tr(L"打开录屏文件夹",L"Open recordings"));
+    SetDlgItemTextW(win,CaptureOnce,tr(L"立即截图",L"Capture"));
     SetDlgItemTextW(win,ExitApp,tr(L"退出",L"Quit"));
     const wchar_t* labels[]={tr(L"截图等待 0.3 秒",L"Capture after 0.3 s"),tr(L"截图等待 0.4 秒",L"Capture after 0.4 s"),tr(L"截图等待 0.5 秒",L"Capture after 0.5 s"),tr(L"截图等待 0.7 秒",L"Capture after 0.7 s")};
     for(int i=0;i<4;i++)SetDlgItemTextW(win,DelayStart+i,labels[i]);
-    SetDlgItemTextW(win,CaptureOnce,tr(L"立即截图",L"Capture"));
     SetDlgItemTextW(win,MainToggle,ui.busy?tr(L"停止录屏",L"Stop"):paused?tr(L"开启手势",L"Enable"):tr(L"暂停手势",L"Pause"));
     SetDlgItemTextW(win,AudioSwitch,sound?tr(L"关闭系统声音和麦克风",L"Disable system audio and mic"):tr(L"开启系统声音和麦克风",L"Enable system audio and mic"));
     SetDlgItemTextW(win,Help,ui.help?tr(L"返回设置",L"Back"):tr(L"手势帮助",L"Gestures"));

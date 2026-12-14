@@ -18,9 +18,20 @@ final class GuideView: NSView {
     var scale: CGFloat = 1
     var frozen:CGImage?
     var windowFrame:CGRect?
+    private var queued=false
+    private var previous:TimeInterval=0
+    func updateGuide(){
+        guard !queued else{return}
+        let delay=max(0,0.05-(ProcessInfo.processInfo.systemUptime-previous))
+        queued=true
+        DispatchQueue.main.asyncAfter(deadline:.now()+delay){[weak self] in
+            guard let self else{return}
+            self.queued=false;self.previous=ProcessInfo.processInfo.systemUptime;self.needsDisplay=true
+        }
+    }
     override var isFlipped: Bool { true }
     override func draw(_ dirtyRect: NSRect) {
-        if let frozen {
+        if let frozen,window == nil {
             let image = NSImage(cgImage:frozen,size:bounds.size)
             image.draw(in:bounds,from:.zero,operation:.copy,fraction:1,respectFlipped:true,hints:nil)
         }
@@ -32,16 +43,46 @@ final class GuideView: NSView {
         let shade = NSBezierPath(rect: bounds)
         if valid { shade.appendRectSafe(r) }
         shade.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(0.20).setFill()
+        NSColor.black.withAlphaComponent(0.58).setFill()
         shade.fill()
         let accent = g.movie ? NSColor(srgbRed:1,green:0.24,blue:0.24,alpha:1) : NSColor(srgbRed:0.13,green:0.94,blue:0.79,alpha:1)
         if valid {
             NSColor.white.setStroke()
-            let border = NSBezierPath(rect:r.insetBy(dx:-1,dy:-1))
+            let border = NSBezierPath()
+            let arm=min(17,r.width/3,r.height/3)
+            for a:CGFloat in [-1,1]{for b:CGFloat in [-1,1]{
+                let x=a<0 ? r.maxX:r.minX,y=b<0 ? r.maxY:r.minY
+                border.move(to:CGPoint(x:x+a*arm,y:y));border.line(to:CGPoint(x:x,y:y));border.line(to:CGPoint(x:x,y:y+b*arm))
+            }}
+            NSColor.white.withAlphaComponent(0.24).setStroke()
+            for k:CGFloat in [1/3,2/3]{
+                NSBezierPath.strokeLine(from:CGPoint(x:r.minX+r.width*k,y:r.minY),to:CGPoint(x:r.minX+r.width*k,y:r.maxY))
+                NSBezierPath.strokeLine(from:CGPoint(x:r.minX,y:r.minY+r.height*k),to:CGPoint(x:r.maxX,y:r.minY+r.height*k))
+            }
+            NSColor.white.setStroke()
             border.lineWidth = 2
             border.stroke()
             accent.setStroke()
             NSBezierPath(rect:r).stroke()
+        }
+        if let frozen,!g.movie {
+            let px=min(frozen.width-1,max(0,Int(p.x*CGFloat(frozen.width)/bounds.width)))
+            let py=min(frozen.height-1,max(0,Int(p.y*CGFloat(frozen.height)/bounds.height)))
+            let left=min(max(0,px-5),max(0,frozen.width-11)),top=min(max(0,py-5),max(0,frozen.height-11))
+            if let sample=frozen.cropping(to:CGRect(x:left,y:top,width:11,height:11)){
+                let x=p.x+164>bounds.width ? p.x-158:p.x+22
+                let y=p.y>200 ? p.y-192:p.y+60
+                let dest=CGRect(x:x,y:y,width:132,height:132)
+                NSColor.black.setFill();NSBezierPath(roundedRect:dest.insetBy(dx:-4,dy:-4).union(CGRect(x:x,y:y+132,width:132,height:24)),xRadius:6,yRadius:6).fill()
+                NSGraphicsContext.saveGraphicsState();NSGraphicsContext.current?.imageInterpolation = .none
+                NSImage(cgImage:sample,size:.zero).draw(in:dest,from:.zero,operation:.copy,fraction:1,respectFlipped:true,hints:nil)
+                NSGraphicsContext.restoreGraphicsState()
+                accent.setStroke();NSBezierPath(rect:CGRect(x:x+CGFloat(px-left)*12,y:y+CGFloat(py-top)*12,width:12,height:12)).stroke()
+                if let c=NSBitmapImageRep(cgImage:sample).colorAt(x:px-left,y:py-top)?.usingColorSpace(.sRGB){
+                    let hex=String(format:"12×  #%02X%02X%02X",Int(c.redComponent*255),Int(c.greenComponent*255),Int(c.blueComponent*255))
+                    hex.draw(at:CGPoint(x:x+12,y:y+136),withAttributes:[.foregroundColor:NSColor.white,.font:NSFont.monospacedSystemFont(ofSize:12,weight:.medium)])
+                }
+            }
         }
         let cross = NSBezierPath()
         cross.move(to: CGPoint(x:p.x-14,y:p.y))
@@ -109,11 +150,12 @@ final class Overlays {
     private var guide: NSPanel?
     private var toast: NSPanel?
     func draw(_ gesture: HoldGesture, on screen: NSScreen, frozen:CGImage? = nil, windowFrame:CGRect? = nil) {
-        if let v = guide?.contentView as? GuideView {
+        if let v = guide?.contentView?.subviews.last as? GuideView {
             v.windowFrame = windowFrame
             v.frozen = frozen
             v.gesture = gesture
-            v.needsDisplay = true
+            if frozen == nil{(guide?.contentView?.subviews.first as? NSImageView)?.image=nil}
+            v.updateGuide()
         } else {
             toast?.orderOut(nil)
             let v = GuideView(frame:NSRect(origin:.zero,size:screen.frame.size))
@@ -121,7 +163,11 @@ final class Overlays {
             v.frozen = frozen
             v.gesture = gesture
             v.scale = screen.backingScaleFactor
-            guide = floatingPanel(screen.frame,v)
+            let root=NSView(frame:v.bounds)
+            let bg=NSImageView(frame:v.bounds);bg.imageScaling = .scaleAxesIndependently;bg.wantsLayer=true
+            if let frozen{bg.image=NSImage(cgImage:frozen,size:v.bounds.size)}
+            root.addSubview(bg);v.wantsLayer=true;root.addSubview(v)
+            guide = floatingPanel(screen.frame,root)
         }
     }
     func hide() { guide?.orderOut(nil); guide = nil }
@@ -243,5 +289,179 @@ struct WindowTarget {
     }
     func localRect(_ global:CGRect) -> CGRect {
         global.intersection(frame).offsetBy(dx:-frame.minX,dy:-frame.minY)
+    }
+}
+
+import Vision
+// Keep one immutable crop alive until AppKit finishes asking for representations.
+final class ImagePromise:NSObject,NSPasteboardItemDataProvider {
+    static var latest:ImagePromise?
+    let image:CGImage
+    final class Encoder:@unchecked Sendable {
+        let lock=NSLock()
+        var value:Data?
+        func get(_ image:CGImage)->Data?{
+            lock.lock();defer{lock.unlock()}
+            if value==nil{value=NSBitmapImageRep(cgImage:image).representation(using:.png,properties:[:])}
+            return value
+        }
+    }
+    let encoder:Encoder
+    let png:Task<Data?,Never>
+    init(_ image:CGImage){
+        self.image=image
+        let encoder=Encoder();self.encoder=encoder
+        png=Task.detached(priority:.userInitiated){encoder.get(image)}
+    }
+    func pasteboardFinishedWithDataProvider(_ pasteboard:NSPasteboard){
+        if Self.latest===self{Self.latest=nil}
+    }
+    static func publish(_ image:CGImage,to board:NSPasteboard = .general)->Bool {
+        let owner=ImagePromise(image),item=NSPasteboardItem()
+        guard item.setDataProvider(owner,forTypes:[.png,.tiff]) else{return false}
+        board.clearContents()
+        guard board.writeObjects([item]) else{return false}
+        latest=owner
+        return true
+    }
+    func pasteboard(_ pasteboard:NSPasteboard?,item:NSPasteboardItem,provideDataForType type:NSPasteboard.PasteboardType){
+        if let data=type == .png ? encoder.get(image):NSBitmapImageRep(cgImage:image).tiffRepresentation{item.setData(data,forType:type)}
+    }
+}
+
+private final class DragPreview:NSImageView,NSDraggingSource {
+    var file:URL!
+    override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
+    override func mouseDown(with event:NSEvent){}
+    override func mouseDragged(with event:NSEvent){
+        let item=NSDraggingItem(pasteboardWriter:file as NSURL)
+        item.setDraggingFrame(bounds,contents:image)
+        beginDraggingSession(with:[item],event:event,source:self)
+    }
+    func draggingSession(_ session:NSDraggingSession,sourceOperationMaskFor context:NSDraggingContext)->NSDragOperation{.copy}
+}
+
+final class ShotCard:NSVisualEffectView {
+    static var current:NSPanel?
+    static var pins=[NSPanel]()
+    var file:URL!
+    var image:CGImage!
+    var timer:DispatchWorkItem?
+    let status=NSTextField(labelWithString:"")
+    static func show(_ image:CGImage,_ url:URL,on screen:NSScreen,_ message:String){
+        current?.orderOut(nil)
+        let area=screen.visibleFrame
+        let rect=CGRect(x:area.maxX-412,y:area.minY+20,width:392,height:136)
+        let card=ShotCard(frame:NSRect(origin:.zero,size:rect.size))
+        card.file=url;card.image=image
+        card.material = .hudWindow;card.state = .active;card.blendingMode = .behindWindow
+        card.appearance=NSAppearance(named:.darkAqua)
+        card.wantsLayer=true;card.layer?.cornerRadius=18;card.layer?.masksToBounds=true
+        card.layer?.borderWidth=1;card.layer?.borderColor=NSColor.white.withAlphaComponent(0.24).cgColor
+        let thumb=DragPreview(frame:NSRect(x:12,y:12,width:146,height:112))
+        thumb.image=NSImage(cgImage:image,size:.zero);thumb.file=url;thumb.imageScaling = .scaleProportionallyUpOrDown
+        thumb.toolTip="拖入聊天框或文档";card.addSubview(thumb)
+        card.status.frame=NSRect(x:170,y:98,width:185,height:23)
+        card.status.font = .systemFont(ofSize:12,weight:.medium);card.status.stringValue=message
+        card.status.lineBreakMode = .byTruncatingTail;card.addSubview(card.status)
+        for (i,name) in ["发送到 Windows","钉屏","OCR","标注","定位","×"].enumerated(){
+            let button=NSButton(title:name,target:card,action:#selector(action(_:)))
+            button.tag=i;button.bezelStyle = .rounded;button.font = .systemFont(ofSize:12)
+            button.frame=i==0 ? NSRect(x:165,y:57,width:216,height:36) : i==5 ? NSRect(x:349,y:96,width:34,height:28):NSRect(x:165+(i-1)*54,y:16,width:54,height:32)
+            if i==0{button.isEnabled=bridge.ready;button.bezelColor = .systemTeal}
+            card.addSubview(button)
+        }
+        card.addTrackingArea(NSTrackingArea(rect:card.bounds,options:[.activeAlways,.mouseEnteredAndExited,.inVisibleRect],owner:card))
+        let panel=floatingPanel(rect,card);panel.hasShadow=true;panel.ignoresMouseEvents=false
+        current=panel;card.expire()
+    }
+    func expire(){
+        timer?.cancel()
+        let item=DispatchWorkItem{[weak self] in
+            guard let self,let panel=self.window,ShotCard.current===panel else{return}
+            if panel.frame.contains(NSEvent.mouseLocation){self.expire();return}
+            panel.orderOut(nil);ShotCard.current=nil
+        }
+        timer=item;DispatchQueue.main.asyncAfter(deadline:.now()+7,execute:item)
+    }
+    override func mouseEntered(with event:NSEvent){timer?.cancel()}
+    override func mouseExited(with event:NSEvent){expire()}
+    @objc func action(_ b:NSButton){
+        switch b.tag {
+        case 0:status.stringValue=bridge.sendFile(file) ? "等待接收确认":"未连接"
+        case 1:
+            let size=CGSize(width:image.width,height:image.height)
+            let factor=min(1,600/size.width,500/size.height)
+            let panel=NSPanel(contentRect:NSRect(x:0,y:0,width:size.width*factor,height:size.height*factor),styleMask:[.titled,.closable,.resizable,.utilityWindow],backing:.buffered,defer:false)
+            panel.isReleasedWhenClosed=false;panel.title="HoldShot";panel.hidesOnDeactivate=false
+            panel.level = .floating;panel.contentAspectRatio=size
+            let v=NSImageView(image:NSImage(cgImage:image,size:size));v.imageScaling = .scaleProportionallyUpOrDown
+            panel.contentView=v;panel.center()
+            ShotCard.pins.append(panel)
+            NotificationCenter.default.addObserver(forName:NSWindow.willCloseNotification,object:panel,queue:.main){[weak panel] _ in
+                ShotCard.pins.removeAll{$0===panel}
+            }
+            panel.orderFrontRegardless()
+        case 2:
+            status.stringValue="识别中…"
+            let source=image!
+            DispatchQueue.global(qos:.userInitiated).async{
+                let request=VNRecognizeTextRequest();request.recognitionLanguages=["zh-Hans","en-US"];request.recognitionLevel = .accurate
+                try? VNImageRequestHandler(cgImage:source).perform([request])
+                let text=request.results?.compactMap{$0.topCandidates(1).first?.string}.joined(separator:"\n") ?? ""
+                DispatchQueue.main.async{
+                    guard !text.isEmpty else{self.status.stringValue="未识别到文字";return}
+                    let pb=NSPasteboard.general;pb.clearContents()
+                    self.status.stringValue=pb.setString(text,forType:.string) ? "文字已复制":"复制失败"
+                }
+            }
+        case 3:
+            InkEditor.open(image)
+        case 4:NSWorkspace.shared.activateFileViewerSelecting([file])
+        default:window?.orderOut(nil);ShotCard.current=nil
+        }
+    }
+}
+
+final class InkEditor:NSView {
+    static var editor:NSWindow?
+    var source:CGImage!
+    var start=CGPoint.zero
+    var boxes=[CGRect]()
+    static func open(_ image:CGImage){
+        editor?.orderOut(nil)
+        let area=NSScreen.main!.visibleFrame
+        let scale=min(1,area.width*0.78/CGFloat(image.width),area.height*0.74/CGFloat(image.height))
+        let canvas=InkEditor(frame:NSRect(x:0,y:50,width:CGFloat(image.width)*scale,height:CGFloat(image.height)*scale))
+        canvas.source=image
+        let panel=NSWindow(contentRect:NSRect(x:0,y:0,width:max(340,canvas.bounds.width),height:canvas.bounds.height+50),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+        editor=panel;panel.title="拖动标注矩形 · 原图保留";panel.isReleasedWhenClosed=false
+        panel.contentView!.addSubview(canvas)
+        for (i,name) in ["撤销","存为副本并复制"].enumerated(){
+            let b=NSButton(title:name,target:canvas,action:#selector(edit(_:)));b.tag=i
+            b.frame=NSRect(x:12+i*100,y:8,width:i==0 ? 90:170,height:32);panel.contentView!.addSubview(b)
+        }
+        panel.center();NSApp.activate(ignoringOtherApps:true);panel.makeKeyAndOrderFront(nil)
+    }
+    override func mouseDown(with event:NSEvent){start=convert(event.locationInWindow,from:nil);boxes.append(.zero)}
+    override func mouseDragged(with event:NSEvent){
+        guard !boxes.isEmpty else{return}
+        let p=convert(event.locationInWindow,from:nil)
+        boxes[boxes.count-1]=CGRect(x:start.x,y:start.y,width:p.x-start.x,height:p.y-start.y).standardized.intersection(bounds)
+        needsDisplay=true
+    }
+    func render(_ c:CGContext){
+        c.draw(source,in:bounds);c.setLineWidth(3);c.setStrokeColor(NSColor.systemRed.cgColor)
+        for r in boxes where !r.isEmpty{c.stroke(r)}
+    }
+    override func draw(_ r:NSRect){render(NSGraphicsContext.current!.cgContext)}
+    @objc func edit(_ b:NSButton){
+        if b.tag==0{_ = boxes.popLast();needsDisplay=true;return}
+        guard let c=CGContext(data:nil,width:source.width,height:source.height,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return}
+        c.scaleBy(x:CGFloat(source.width)/bounds.width,y:CGFloat(source.height)/bounds.height);render(c)
+        guard let img=c.makeImage(),let d=NSBitmapImageRep(cgImage:img).representation(using:.png,properties:[:]),let file=try? ShotFile.save(d) else{NSSound.beep();return}
+        let copied=ImagePromise.publish(img)
+        ShotCard.show(img,file,on:window?.screen ?? NSScreen.main!,copied ? "副本已复制":"已保存副本")
+        window?.close()
     }
 }

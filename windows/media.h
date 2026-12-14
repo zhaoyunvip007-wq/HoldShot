@@ -59,30 +59,35 @@ struct Frame {
     ~Frame(){if(old)SelectObject(dc,old);if(bmp)DeleteObject(bmp);if(dc)DeleteDC(dc);if(screen)ReleaseDC(nullptr,screen);}
 };
 #include "capture.h"
-bool snapshot(HWND owner,RECT rect,const Frame& frozen,wstring& saved){
-    Frame f(rect,rect.right-rect.left,rect.bottom-rect.top,false);
-    if(!f.bits||!f.old||!BitBlt(f.dc,0,0,f.w,f.h,frozen.dc,
-        rect.left-frozen.r.left,rect.top-frozen.r.top,SRCCOPY))return false;
-    GdiFlush();saved=savePNG(f);
-    const size_t bytes=size_t(f.w)*f.h*4;
+// The owner registers a delayed DIB. The immutable crop is shared with
+// the save worker and stays valid even if another app takes the clipboard.
+std::shared_ptr<Frame> promised;
+void renderDIB(){
+    auto image=promised;
+    if(!image)return;
+    const size_t bytes=size_t(image->w)*image->h*4;
     HGLOBAL block=GlobalAlloc(GMEM_MOVEABLE,sizeof(BITMAPINFOHEADER)+bytes);
-    if(!block)return false;
+    if(!block)return;
     auto hdr=(BITMAPINFOHEADER*)GlobalLock(block);
-    if(!hdr){GlobalFree(block);return false;}
-    *hdr=f.bi.bmiHeader;
-    auto p=(uint8_t*)(hdr+1);memcpy(p,f.bits,bytes);
+    if(!hdr){GlobalFree(block);return;}
+    *hdr=image->bi.bmiHeader;
+    auto p=(uint8_t*)(hdr+1);memcpy(p,image->bits,bytes);
     for(size_t i=3;i<bytes;i+=4)p[i]=255;
     GlobalUnlock(block);
-    bool done=false;
-    for(int i=0;i<10;i++){
-        if(OpenClipboard(owner)){
-            done=EmptyClipboard()&&SetClipboardData(CF_DIB,block)!=nullptr;
-            CloseClipboard();break;
-        }
-        Sleep(10);
+    if(!SetClipboardData(CF_DIB,block))GlobalFree(block);
+    else promised.reset();
+}
+bool snapshot(HWND owner,RECT rect,const Frame& frozen,std::shared_ptr<Frame>& crop){
+    auto f=std::make_shared<Frame>(rect,rect.right-rect.left,rect.bottom-rect.top,false);
+    if(!f->bits||!f->old||!BitBlt(f->dc,0,0,f->w,f->h,frozen.dc,
+        rect.left-frozen.r.left,rect.top-frozen.r.top,SRCCOPY))return false;
+    GdiFlush();crop=f;
+    if(!OpenClipboard(owner))return false;
+    if(EmptyClipboard()){
+        promised=f;SetClipboardData(CF_DIB,nullptr);
     }
-    if(!done)GlobalFree(block);
-    return done;
+    bool done=promised==f&&IsClipboardFormatAvailable(CF_DIB);
+    CloseClipboard();return done;
 }
 struct Audio {
     ComPtr<IAudioClient> client;

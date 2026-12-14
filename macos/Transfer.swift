@@ -2,27 +2,6 @@ import Cocoa
 import Carbon
 private let fm=FileManager.default
 private let prefs=UserDefaults.standard
-private let oldShare=UserDefaults(suiteName:"local.mwrelay.desktop")?.string(forKey:"share")
-private var server:URL? {
- guard let value=prefs.string(forKey:"relayShare") ?? oldShare,
-       let url=URL(string:value),url.scheme=="smb",url.host != nil,url.user==nil,url.password==nil,
-       url.pathComponents.count==2,![".","..","/",""].contains(url.lastPathComponent) else{return nil}
- return url
-}
-private var mountedRoot:URL?
-private var root:URL {mountedRoot ?? URL(fileURLWithPath:"/Volumes/.holdshot-disconnected/.clipbridge")}
-private func resolveMount(_ server:URL)->URL?{
- let keys:[URLResourceKey]=[.volumeURLForRemountingKey,.volumeIsLocalKey]
- let volumes=fm.mountedVolumeURLs(includingResourceValuesForKeys:keys,options:[]) ?? []
- for v in volumes where v.path.hasPrefix("/Volumes/") {
-  guard let info=try? v.resourceValues(forKeys:Set(keys)),info.volumeIsLocal==false,
-        let remote=info.volumeURLForRemounting,remote.scheme=="smb",
-        remote.host?.lowercased()==server.host?.lowercased(),
-        remote.lastPathComponent.lowercased()==server.lastPathComponent.lowercased() else{continue}
-  return v.appendingPathComponent(".clipbridge",isDirectory:true)
- }
- return nil
-}
 private var key:EventHotKeyRef?
 let maxPNG=16*1024*1024
 func fits(_ w:Int,_ h:Int)->Bool{
@@ -35,56 +14,45 @@ func validPNG(_ data:Data)->Bool{
  func n(_ i:Int)->Int { return b[i..<(i+4)].reduce(0){$0*256+Int($1)} }
  return fits(n(16),n(20))
 }
-class Bridge:NSObject {
- var timer:Timer?
+final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServiceDelegate {
  var handler:EventHandlerRef?
- var paused=true
- var summary="未开启"
- var automatic:Bool {prefs.bool(forKey:"autoShot")}
- var runningOld:Bool {!NSRunningApplication.runningApplications(withBundleIdentifier:"local.mwrelay.desktop").isEmpty}
- var ready:Bool {!paused && !runningOld && available()}
- var lastVideo=""
- var nextHeartbeat=Date.distantPast
- var reconnectAt=Date.distantPast
- var reconnectTried=false
- var peer=false
- var waiting:URL?
- var expires=Date.distantPast
- func publish(_ data:Data,_ kind:String)throws{
-  // Keep the status for the latest transfer.
-  let id=peer ? "HS-Win-"+UUID().uuidString : "toWin"
-  let dest=root.appendingPathComponent(id+"."+kind)
-  if !peer {
-   let other=root.appendingPathComponent(kind=="png" ? "toWin.txt":"toWin.png")
-   if fm.fileExists(atPath:other.path){try fm.removeItem(at:other)}
-  }
-  try data.write(to:dest,options:.atomic)
-  waiting=root.appendingPathComponent(id+".ok")
-  expires=Date().addingTimeInterval(30)
-  status(peer ? "等待 Windows 确认":"未检测到 Windows，等待确认")
+ @Published var paused=true
+ @Published var summary="未开启"
+ @Published var peer=false
+ @Published var device=""
+ @Published var latency="—"
+ var automatic:Bool {prefs.bool(forKey:"wireAuto")}
+ var ready:Bool {!paused && peer}
+ var browser:NetServiceBrowser?
+ var services=[NetService]()
+ private let transport=DispatchQueue(label:"HoldShot.Wire",qos:.userInitiated)
+ var session:OpaquePointer?
+ var generation:UInt64=0
+ var address=""
+ var reconnectDelay=2.0
+ var userPair=false
+ var trusted:Data?
+ private var identity:[String:Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"HoldShot.Wire.v4",kSecAttrAccount as String:"Windows"] }
+ func loadKey()->Data? {
+  var q=identity;q[kSecReturnData as String]=true
+  var result:CFTypeRef?
+  guard SecItemCopyMatching(q as CFDictionary,&result)==errSecSuccess,let data=result as? Data,data.count==32 else{return nil}
+  return data
  }
- func acknowledge(_ url:URL){
-  if url.lastPathComponent.hasPrefix("HS-Mac-"){
-   let receipt=url.deletingPathExtension().appendingPathExtension("ok")
-   try? Data([49]).write(to:receipt,options:.atomic)
-  }
-  try? fm.removeItem(at:url)
+ func saveKey(_ data:Data)->Bool {
+  var q=identity;q[kSecValueData as String]=data;q[kSecAttrAccessible as String]=kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+  guard SecItemAdd(q as CFDictionary,nil)==errSecSuccess else{return false}
+  trusted=data;return true
  }
- func checkReceipt(){
-  guard let ack=waiting else{return}
-  if ack.lastPathComponent.hasPrefix("HS-Win-") && available() && fm.fileExists(atPath:ack.path){
-   status("Windows 已接收");try? fm.removeItem(at:ack);waiting=nil
-  }else if Date()>=expires{status("超时，未获确认");waiting=nil}
- }
+ func status(_ s:String){summary=s}
 
- var copying=false
  var receipt:NSPanel?
  var receiptFile:URL?
  var receiptData:Data?
  var hideTask:DispatchWorkItem?
  func inbox(_ side:String,_ kind:String="视频")throws->URL{
-  guard available() else{throw CocoaError(.fileNoSuchFile)}
-  var folder=root.deletingLastPathComponent()
+
+  var folder=fm.homeDirectoryForCurrentUser
   for segment in ["Exchange","HoldShot",side+" 收件箱",kind]{
    folder=folder.appendingPathComponent(segment,isDirectory:true)
    if !fm.fileExists(atPath:folder.path){try fm.createDirectory(at:folder,withIntermediateDirectories:false)}
@@ -135,152 +103,163 @@ class Bridge:NSObject {
   UserDefaults.standard.set(on,forKey:"saveReceived");sender.state=on ? .on:.off
  }
  @objc func openReceived(){
-  guard available() else{if server==nil{configure()}else{mount()};return}
+
   do{NSWorkspace.shared.open(try inbox("Mac","截图").deletingLastPathComponent())}catch{status("无法打开")}
  }
  @objc func openImages(){
-  do{guard available() else{status("未连接");return};NSWorkspace.shared.open(try inbox("Mac","截图"))}catch{status("无法打开")}
+  do{NSWorkspace.shared.open(try inbox("Mac","截图"))}catch{status("无法打开")}
  }
  @objc func openInbox(){
-  do{guard available() else{status("未连接");return};NSWorkspace.shared.open(try inbox("Mac"))}catch{status("无法打开")}
+  do{NSWorkspace.shared.open(try inbox("Mac"))}catch{status("无法打开")}
  }
  @objc func changeAuto(_ sender:NSMenuItem){
-  prefs.set(!automatic,forKey:"autoShot")
+  prefs.set(!automatic,forKey:"wireAuto")
   sender.state=automatic ? .on:.off
  }
- func recent(_ url:URL)throws->Bool{
-  let v=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.contentModificationDateKey])
-  return v.isRegularFile==true && v.isSymbolicLink != true && abs(v.contentModificationDate?.timeIntervalSinceNow ?? 60)<30
- }
- func accept()throws{
-  let folder=try inbox("Mac")
-  if let name=try fm.contentsOfDirectory(atPath:folder.path).filter({$0.hasSuffix(".mp4")}).sorted().last,name != lastVideo{
-   let video=folder.appendingPathComponent(name)
-   if lastVideo != "" || (try? recent(video)) == true {status("收到录屏");received(nil,video)}
-   lastVideo=name
-  }
- }
- func sendFile(_ file:URL)->Bool{
-  let movie=file.pathExtension=="mp4"
-  guard ready, (movie ? !copying : file.pathExtension=="png") else{return false}
-  do{
-   let attributes=try file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey])
-   guard attributes.isRegularFile==true,attributes.isSymbolicLink != true else{return false}
-   if movie{
-    let fmt=DateFormatter();fmt.locale=Locale(identifier:"en_US_POSIX");fmt.timeZone=TimeZone(secondsFromGMT:0);fmt.dateFormat="yyyyMMdd-HHmmssSSS"
-    let dst=try inbox("Windows").appendingPathComponent(fmt.string(from:Date())+"-"+UUID().uuidString+".mp4")
-    let tmp=dst.appendingPathExtension("part")
-    copying=true;status("发送中")
-    DispatchQueue.global(qos:.utility).async{
-     do{
-      try FileManager.default.copyItem(at:file,to:tmp)
-      try FileManager.default.moveItem(at:tmp,to:dst)
-      DispatchQueue.main.async{self.copying=false;self.status("录屏已投递")}
-     }catch{
-      try? FileManager.default.removeItem(at:tmp)
-      DispatchQueue.main.async{self.copying=false;self.status("发送失败")}
-     }
-    }
-   }else{
-    guard (try file.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? Int.max)<=maxPNG else{status("截图过大");return false}
-    let bytes=try Data(contentsOf:file)
-    guard validPNG(bytes) else{status("图片不支持");return false}
-    try publish(bytes,"png")
-   }
 
-   return true
-  }catch{status("发送失败");return false}
+ func submit(_ type:Int32,_ data:Data)->Bool {
+  guard let session,ready else{status("Wire 未连接");return false}
+  let sent=data.withUnsafeBytes{hs_send(session,type,$0.bindMemory(to:UInt8.self).baseAddress,Int32(data.count)) != 0}
+  status(sent ? "等待 Windows 确认":"发送队列已满");return sent
  }
- func status(_ s:String){summary=s}
- func available()->Bool {
-  var d:ObjCBool=false
-  return mountedRoot != nil && fm.fileExists(atPath:root.path,isDirectory:&d) && d.boolValue && (try? root.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink)==false
+ func sendFile(_ file:URL)->Bool {
+  guard ready,let a=try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),a.isRegularFile==true,a.isSymbolicLink==false else{return false}
+  if file.pathExtension=="mp4"{return submit(32,Data(file.path.utf8))}
+  guard file.pathExtension=="png",(a.fileSize ?? Int.max)<=maxPNG,let data=try? Data(contentsOf:file),validPNG(data) else{return false}
+  return sendPNG(data)
+ }
+ func sendPNG(_ data:Data)->Bool {
+  guard let image=NSBitmapImageRep(data:data)?.cgImage else{return false}
+  return sendPixels(image)
+ }
+ func sendPixels(_ image:CGImage)->Bool {
+  let w=image.width,h=image.height
+  guard fits(w,h) else{return false}
+  var raw=Data(count:16+w*h*4)
+  let drawn=raw.withUnsafeMutableBytes{(p:UnsafeMutableRawBufferPointer)->Bool in
+   for (i,v) in [w,h,96,0].enumerated(){p.storeBytes(of:UInt32(v).bigEndian,toByteOffset:i*4,as:UInt32.self)}
+   guard let ctx=CGContext(data:p.baseAddress!+16,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGBitmapInfo.byteOrder32Little.rawValue|CGImageAlphaInfo.premultipliedFirst.rawValue) else{return false}
+   ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h));return true
+  }
+  return drawn && submit(17,raw)
  }
  @objc func send(){
-  if paused || runningOld{return}
-  guard available() else {status("未连接");return}
+  guard ready else{status("Wire 未连接");return}
   let pb=NSPasteboard.general
-  var payload:Data
-  var kind="txt"
-  if let raw=pb.data(forType:.png) ?? pb.data(forType:.tiff){
-   if validPNG(raw){payload=raw}
-   else{
-    guard let rep=NSBitmapImageRep(data:raw),fits(rep.pixelsWide,rep.pixelsHigh),
-          let bytes=rep.representation(using:.png,properties:[:]),validPNG(bytes)
-    else{status("图片过大或格式不支持");return}
-    payload=bytes
-   }
-   kind="png"
-  }else{
-   guard let s=pb.string(forType:.string),!s.isEmpty,!s.contains("\0"),s.utf8.count<=262144 else{status("请复制文字或截图");return}
-   payload=Data(s.utf8)
-  }
-  do{
-   try publish(payload,kind)
-  }catch{status("发送失败")}
+  if let data=pb.data(forType:.png) ?? pb.data(forType:.tiff){_ = sendPNG(data)}
+  else if let s=pb.string(forType:.string),!s.isEmpty,!s.contains("\0"),s.utf8.count<=262144{_ = submit(16,Data(s.utf8))}
+  else{status("请复制文字或截图")}
  }
- @objc func tick(){
-  guard !paused else{return}
-  if runningOld{stop();status("请退出旧版传输程序");return}
-  if !available(){
-   peer=false
-   if let srv=server,Date()>=reconnectAt {
-    reconnectAt=Date().addingTimeInterval(8)
-    mountedRoot=resolveMount(srv)
-    if !available() && !reconnectTried && mountedRoot==nil {
-     reconnectTried=true
-     NSWorkspace.shared.open(srv)
+ func handle(_ token:UInt64,_ event:Int32,_ data:Data)->Int32 {
+  guard token==generation,!paused else{return 0}
+  let text=event==16 || event==33 || event==100 ? String(data:data,encoding:.utf8):nil
+  switch event {
+  case 100:
+   guard userPair else{return 0}
+   userPair=false
+   let a=NSAlert();a.messageText="HoldShot Wire  ·  "+(text ?? "")
+   a.informativeText="仅当 Windows 显示相同的六位码时确认。配对后，对方可写入本机剪贴板并发送录屏。"
+   a.addButton(withTitle:"取消");a.addButton(withTitle:"确认配对")
+   return a.runModal() == .alertSecondButtonReturn && generation==token ? 1:0
+  case 101: return saveKey(data) ? 1:0
+  case 102: reconnectDelay=2;peer=true;status("已加密连接")
+  case 103: latency=String(format:"%.2f ms",Double(data.reduce(0){$0*256+Int($1)})/1000)
+  case 106:
+   let median=Double(data.prefix(4).reduce(0){$0*256+Int($1)})/1000
+   let tail=Double(data.suffix(4).reduce(0){$0*256+Int($1)})/1000
+   latency=String(format:"P50 %.2f · P95 %.2f ms",median,tail)
+   status("100 次")
+  case 104: status("Windows 已接收")
+  case 105: status("对端未接收")
+  case 16:
+   guard let text,!text.isEmpty,!text.contains("\0") else{return 0}
+   let pb=NSPasteboard.general;pb.clearContents();return pb.setString(text,forType:.string) ? 1:0
+  case 17:
+   let w=data.prefix(4).reduce(0){$0*256+Int($1)},h=data.dropFirst(4).prefix(4).reduce(0){$0*256+Int($1)}
+   guard fits(w,h),data.count==16+w*h*4,let provider=CGDataProvider(data:data.dropFirst(16) as CFData),
+     let image=CGImage(width:w,height:h,bitsPerComponent:8,bitsPerPixel:32,bytesPerRow:w*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGBitmapInfo(rawValue:CGBitmapInfo.byteOrder32Little.rawValue|CGImageAlphaInfo.premultipliedFirst.rawValue),provider:provider,decode:nil,shouldInterpolate:false,intent:.defaultIntent) else{return 0}
+   guard ImagePromise.publish(image) else{return 0}
+   if let promise=ImagePromise.latest{
+    Task{@MainActor in
+     if let png=await promise.png.value,self.generation==token{self.received(png,nil)}
+    }
+   }
+  case 33:guard let text else{return 0};received(nil,URL(fileURLWithPath:text))
+  default:return 0
+  }
+  return 1
+ }
+ func netServiceBrowser(_ browser:NetServiceBrowser,didFind service:NetService,moreComing:Bool){
+  guard browser===self.browser else{return}
+  services.append(service);service.delegate=self;service.resolve(withTimeout:6)
+ }
+ func netServiceBrowser(_ browser:NetServiceBrowser,didRemove service:NetService,moreComing:Bool){
+  services.removeAll{$0==service}
+  if device==service.name && !peer{address="";device=""}
+ }
+ func netServiceDidResolveAddress(_ sender:NetService){
+  guard !paused,!peer,session==nil,sender.port==49384 else{return}
+  for a in sender.addresses ?? [] {
+   var buf=[CChar](repeating:0,count:Int(NI_MAXHOST))
+   let valid=a.withUnsafeBytes{p->Bool in
+    let addr=p.bindMemory(to:sockaddr.self).baseAddress!
+    return addr.pointee.sa_family==AF_INET && getnameinfo(addr,socklen_t(a.count),&buf,socklen_t(buf.count),nil,0,NI_NUMERICHOST)==0
+   }
+   if valid{
+    address=String(cString:buf);device=sender.name
+    if trusted != nil{connect()}else{status("发现 Windows · 等待配对")};return
+   }
+  }
+ }
+ func connect(){
+  guard !paused,session==nil,!address.isEmpty,trusted != nil || userPair,let dir=try? inbox("Mac") else{return}
+  generation &+= 1
+  let token=generation,ip=address,secret=trusted
+  guard let h=hs_new(token,{id,e,p,n in
+   let d=n>0 ? Data(bytes:p!,count:Int(n)):Data()
+   return DispatchQueue.main.sync{bridge.handle(id,e,d)}
+  }) else{status("Wire 初始化失败");return}
+  session=h;status("正在连接…")
+  let opaque=UInt(bitPattern:h)
+  transport.async{
+   let handle=OpaquePointer(bitPattern:opaque)!
+   if let secret{secret.withUnsafeBytes{hs_run(handle,ip,$0.bindMemory(to:UInt8.self).baseAddress,dir.path)}}
+   else{hs_run(handle,ip,nil,dir.path)}
+   DispatchQueue.main.async{
+    hs_free(OpaquePointer(bitPattern:opaque))
+    guard self.generation==token else{return}
+    self.session=nil;self.peer=false;self.userPair=false;self.latency="—";self.status("连接断开")
+    if self.trusted != nil{
+      DispatchQueue.main.asyncAfter(deadline:.now()+self.reconnectDelay){
+       if self.generation==token{self.connect()}
+      }
+      self.reconnectDelay=min(60,self.reconnectDelay*2)
     }
    }
   }
-  checkReceipt()
-  guard available() else{status("共享未连接");return}
-  reconnectTried=false
-  if summary=="共享未连接" || summary=="未连接"{status("共享已连接")}
-  if Date()>=nextHeartbeat {
-   nextHeartbeat=Date().addingTimeInterval(4)
-   try? Data([49]).write(to:root.appendingPathComponent("Mac.live"),options:.atomic)
-   let live=root.appendingPathComponent("Windows.live")
-   peer=((try? live.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate)?.timeIntervalSinceNow ?? -60) > -16
+ }
+ @objc func configure(){
+  if paused{toggle()}
+  if peer{if submit(1,Data()){status("测速中…")};return}
+  if address.isEmpty{
+   let a=NSAlert();a.messageText="Windows IPv4";a.informativeText="请先在 Windows 开启 Wire。也可以等待局域网自动发现。"
+   let field=NSTextField(frame:NSRect(x:0,y:0,width:260,height:24));a.accessoryView=field
+   a.addButton(withTitle:"连接");a.addButton(withTitle:"取消")
+   var addr=in_addr()
+   guard a.runModal() == .alertFirstButtonReturn,inet_pton(AF_INET,field.stringValue,&addr)==1 else{return}
+   address=field.stringValue;device=address
   }
-  do{try accept()}catch{status("检查目录权限")}
-  guard let list=try? fm.contentsOfDirectory(atPath:root.path) else{status("无法读取共享");return}
-  for name in list{
-   let modern=name.hasPrefix("HS-Mac-") || name.hasPrefix("HS-Win-")
-   if modern && name.hasSuffix(".ok"){
-    let f=root.appendingPathComponent(name)
-    if let stamp=try? f.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate,stamp.timeIntervalSinceNow < -60 {try? fm.removeItem(at:f)}
-    continue
-   }
-   if !(modern && (name.hasSuffix(".png") || name.hasSuffix(".txt"))) && !["toWin.txt","toMac.txt","toWin.png","toMac.png"].contains(name){continue}
-   let url=root.appendingPathComponent(name)
-   guard let v=try? url.resourceValues(forKeys:[.contentModificationDateKey,.fileSizeKey,.isRegularFileKey,.isSymbolicLinkKey]),v.isRegularFile==true,v.isSymbolicLink != true,let stamp=v.contentModificationDate,let size=v.fileSize else{continue}
-   if stamp.timeIntervalSinceNow < -30 || stamp.timeIntervalSinceNow > 10 || size>(name.hasSuffix(".png") ? maxPNG:262144) {try? fm.removeItem(at:url);continue}
-   if name.hasPrefix("toWin.") || name.hasPrefix("HS-Win-") || paused {continue}
-   if name.hasSuffix(".png"){
-    guard let data=try? Data(contentsOf:url),validPNG(data),let rep=NSBitmapImageRep(data:data),
-          fits(rep.pixelsWide,rep.pixelsHigh) else{try? fm.removeItem(at:url);status("无效截图");continue}
-    let clip=NSPasteboardItem()
-    guard clip.setData(data,forType:.png) else{continue}
-    if let tiff=rep.tiffRepresentation{clip.setData(tiff,forType:.tiff)}
-    NSPasteboard.general.clearContents()
-    if NSPasteboard.general.writeObjects([clip]){acknowledge(url);status("已收到截图");received(data,nil)}
-    continue
-   }
-   if let s=try? String(contentsOf:url,encoding:.utf8),!s.isEmpty,!s.contains("\0"){
-    let pb=NSPasteboard.general
-    pb.clearContents()
-    if pb.setString(s,forType:.string){acknowledge(url);status("已收到")}
-   }
-  }
+  userPair=true;connect()
+ }
+ @objc func forget(){
+  let a=NSAlert();a.messageText="解除 Wire 配对？";a.informativeText="也需要在 Windows 端解除配对。";a.addButton(withTitle:"取消");a.addButton(withTitle:"解除")
+  guard a.runModal() == .alertSecondButtonReturn else{return}
+  stop();SecItemDelete(identity as CFDictionary);trusted=nil;start()
  }
  func start(){
-  guard server != nil, (prefs.object(forKey:"relayEnabled") as? Bool ?? true) else{return}
-  guard !runningOld else{status("请退出旧版传输程序");return}
-  guard paused else{return}
-  paused=false
-  mountedRoot=server.flatMap(resolveMount)
-  nextHeartbeat = .distantPast;reconnectAt = .distantPast;reconnectTried=false
+  guard prefs.bool(forKey:"wireEnabled"),paused else{return}
+  paused=false;trusted=loadKey();status("搜索局域网…")
+  browser=NetServiceBrowser();browser?.delegate=self;browser?.searchForServices(ofType:"_holdshot._tcp.",inDomain:"local.")
   var spec=EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
   let h=InstallEventHandler(GetApplicationEventTarget(),{ _,event,_ in
    guard let event=event else{return OSStatus(eventNotHandledErr)}
@@ -290,30 +269,19 @@ class Bridge:NSObject {
    return noErr
   },1,&spec,nil,&handler)
   if h==noErr{_ = RegisterEventHotKey(UInt32(kVK_ANSI_S),UInt32(controlKey | optionKey),EventHotKeyID(signature:0x434c4950,id:1),GetApplicationEventTarget(),0,&key)}
-  status(available() ? "已连接":"未连接")
-  timer=Timer.scheduledTimer(timeInterval:0.85,target:self,selector:#selector(Bridge.tick),userInfo:nil,repeats:true)
+
  }
  func stop(){
-  timer?.invalidate();timer=nil;paused=true
+  generation &+= 1;paused=true;peer=false;userPair=false;latency="—"
+  if let session{hs_stop(session)};session=nil
+  browser?.stop();browser=nil;services.forEach{$0.stop()};services=[];address="";device=""
   if let k=key{UnregisterEventHotKey(k);key=nil}
   if let h=handler{RemoveEventHandler(h);handler=nil}
-  mountedRoot=nil;peer=false;waiting=nil;dismissReceipt();status("未开启")
+
+  dismissReceipt();status("未开启")
  }
  @objc func toggle(){
-  prefs.set(paused,forKey:"relayEnabled")
-  if paused{if server==nil{configure()}else{start()}}else{stop()}
- }
- @objc func configure(){
-  let a=NSAlert();a.messageText="设置可信的 SMB 共享"
-  let field=NSTextField(frame:NSRect(x:0,y:0,width:350,height:24))
-  field.stringValue=server?.absoluteString ?? "";field.placeholderString="smb://host/share"
-  a.accessoryView=field;a.addButton(withTitle:"连接");a.addButton(withTitle:"取消")
-  guard a.runModal() == .alertFirstButtonReturn else{return}
-  guard let u=URL(string:field.stringValue),u.scheme=="smb",u.user==nil,u.password==nil,u.host != nil,u.pathComponents.count==2,![".","..","/",""].contains(u.lastPathComponent) else{status("地址无效");return}
-  stop();prefs.set(u.absoluteString,forKey:"relayShare");prefs.set(true,forKey:"relayEnabled");mount();start()
- }
- @objc func mount(){
-  if let url=server{mountedRoot=resolveMount(url);reconnectTried=true;reconnectAt=Date().addingTimeInterval(2);NSWorkspace.shared.open(url)}
+  prefs.set(paused,forKey:"wireEnabled");if paused{start()}else{stop()}
  }
  func appendMenu(_ menu:NSMenu){
   func add(_ s:String,_ sel:Selector,_ checked:Bool=false){
@@ -329,9 +297,9 @@ class Bridge:NSObject {
    add("自动保存收到的截图",#selector(saveToggle(_:)),prefs.bool(forKey:"saveReceived"))
    add("打开截图收件夹",#selector(openImages))
    add("打开录屏收件夹",#selector(openInbox))
-   add("重新连接共享",#selector(mount))
+   add("解除配对…",#selector(forget))
   }
-  add("设置共享…",#selector(configure))
+  add("Wire 配对 / 测速…",#selector(configure))
  }
 }
 let bridge=Bridge()

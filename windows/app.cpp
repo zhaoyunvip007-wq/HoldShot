@@ -1,9 +1,14 @@
 #include "media.h"
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windowsx.h>
+#include <robuffer.h>
+#include <winstring.h>
+#include <windows.storage.streams.h>
 using namespace std;
 const wchar_t *title=L"HoldShot",*cls=L"HoldShot.Win11.Control",*panel=L"HoldShot.Win11.Guide";
 constexpr int AUDIO=101,PAUSE=102,FOLDER=103,QUIT=104,TRAY=105,STOP=108,SHOW=109;
-constexpr UINT Notify=WM_APP+1,Render=WM_APP+2,Take=WM_APP+3;
+constexpr UINT Notify=WM_APP+1,Take=WM_APP+3;
 HINSTANCE instance;
 HWND win,guide,bar,action,notice,audioButton,settingsButton;
 std::unique_ptr<Frame> frozen;
@@ -11,13 +16,13 @@ Target target;
 HoldObserver hold;
 constexpr int Observe=37;
 HWND selector=nullptr;
-bool armed=false;
+bool armed=false,quick=false;
 bool lockWindow=true,freezeAttempted=false;
 wstring savedPath;
 HFONT normal;
 HICON icon;
 constexpr UINT versionQuery=WM_APP+20;
-constexpr LRESULT buildNumber=30005;
+constexpr LRESULT buildNumber=30100;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 Gesture gesture;
@@ -53,18 +58,53 @@ void update(){
 }
 #include "relay.h"
 #include "update.h"
-void message(wstring s,int duration=2100,wstring file={}){
+void message(wstring s,int duration=2100,wstring file={},bool autoAllowed=false);
+#include "card.h"
+void message(wstring s,int duration,wstring file,bool autoAllowed){
     toast=s;savedPath=file;
     bool automatic=false;relayButton=!file.empty()&&relayReady(automatic);
-    if(relayButton&&automatic&&file.size()>4&&file.substr(file.size()-4)==L".png"&&relaySend(file)){
+    if(autoAllowed&&relayButton&&automatic&&file.size()>4&&file.substr(file.size()-4)==L".png"&&relaySend(file)){
         relayButton=false;toast=tr(L"已发送，等待确认",L"Screenshot queued");
     }
     auto style=GetWindowLongPtrW(notice,GWL_EXSTYLE);
     SetWindowLongPtrW(notice,GWL_EXSTYLE,file.empty()?style|WS_EX_TRANSPARENT:style&~WS_EX_TRANSPARENT);
     int w=u((s.size()>10?385:205)+(relayButton?140:0)),h=u(42);
+    bool card=Card::active();
+    MONITORINFO mi{};mi.cbSize=sizeof(mi);mi.rcWork=screen;GetMonitorInfoW(MonitorFromRect(&screen,MONITOR_DEFAULTTONEAREST),&mi);
+    if(card){w=u(400);h=u(136);duration=7000;}
     SetWindowRgn(notice,CreateRoundRectRgn(0,0,w+1,h+1,u(32),u(32)),FALSE);
-    SetWindowPos(notice,HWND_TOPMOST,(screen.left+screen.right-w)/2,screen.top+u(72),w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    SetWindowPos(notice,HWND_TOPMOST,card?mi.rcWork.right-w-u(16):(screen.left+screen.right-w)/2,card?mi.rcWork.bottom-h-u(16):screen.top+u(72),w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     InvalidateRect(notice,nullptr,FALSE);SetTimer(win,7,duration,nullptr);
+}
+struct Photo {
+    std::shared_ptr<Frame> image;
+    std::future<wstring> file;
+    bool copied;
+    uint64_t session;
+    bool send;
+};
+std::vector<Photo> photos;
+const UINT photoReady=WM_APP+85;
+void savePhoto(std::shared_ptr<Frame> image,bool copied){
+    auto worker=std::async(std::launch::async,[image]{
+        wstring path;
+        try{path=savePNG(*image);}catch(...){}
+        PostMessageW(win,photoReady,0,0);
+        return path;
+    });
+    photos.push_back({image,std::move(worker),copied,Relay::token,Relay::automatic&&Relay::ready()});
+}
+void collectPhotos(){
+    for(auto i=photos.begin();i!=photos.end();){
+        if(i->file.wait_for(std::chrono::milliseconds(1))!=std::future_status::ready){++i;continue;}
+        auto path=i->file.get();
+        if(!armed&&state==idle){
+            if(!path.empty())message(i->copied?tr(L"已复制 · 拖动缩略图",L"Copied · Drag image"):tr(L"已保存 · 复制失败",L"Saved · Copy failed"),7000,path,i->send&&i->session==Relay::token);
+            else message(i->copied?tr(L"已复制，图片保存失败",L"Copied. Save failed."):tr(L"截图失败",L"Capture failed"));
+        }
+        i=photos.erase(i);
+    }
+    if(!photos.empty())SetTimer(win,35,30,nullptr);
 }
 void soundChange(bool set){
     if(state==saving||state==snap)return;
@@ -147,13 +187,13 @@ void drawGuide(){
     }
     InvalidateRect(guide,nullptr,FALSE);
 }
-void queueGuide(){if(!dirty){dirty=true;PostMessageW(win,Render,0,0);}}
+void queueGuide(){dirty=true;}
 // No global mouse hook. Only an explicitly requested, transient selector
 // receives clicks, and Windows owns every normal desktop press.
 void cancelSelection(){
     clearGuide();frozen.reset();
 }
-void armSelection(){
+void armSelection(bool fast=true){
     if(hold.phase==HoldObserver::active)cancelSelection();
     if(state!=idle||armed||!selector)return;
     int x=GetSystemMetrics(SM_XVIRTUALSCREEN),y=GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -161,13 +201,13 @@ void armSelection(){
     if(w<=0||h<=0||!SetTimer(win,9,15000,nullptr))return;
     ShowWindow(win,SW_HIDE);
     ShowWindow(notice,SW_HIDE);
-    armed=true;
+    armed=true;quick=fast;
     if(!SetWindowPos(selector,HWND_TOPMOST,x,y,w,h,SWP_SHOWWINDOW)){
         cancelSelection();return;
     }
     SetForegroundWindow(selector);
     POINT p{};GetCursorPos(&p);
-    MONITORINFO mi{sizeof(mi)};
+    MONITORINFO mi{};mi.cbSize=sizeof(mi);
     if(GetMonitorInfoW(MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST),&mi))screen=mi.rcMonitor;
     message(tr(L"拖动截图 · 按住 1.2 秒录屏 · Esc 取消",L"Drag to capture · Hold 1.2 s for video"),1700);
 }
@@ -199,13 +239,13 @@ LRESULT selectInput(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m!=WM_LBUTTONDOWN&&m!=WM_LBUTTONUP&&m!=WM_MOUSEMOVE)return DefWindowProcW(h,m,w,l);
     POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ClientToScreen(h,&p);
     if(m==WM_LBUTTONDOWN){
-        MONITORINFO mi{sizeof(mi)};
+        MONITORINFO mi{};mi.cbSize=sizeof(mi);
         if(!GetMonitorInfoW(MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST),&mi)){cancelSelection();return 0;}
         ShowWindow(notice,SW_HIDE);frozen.reset();freezeAttempted=false;target={};
         screen=mi.rcMonitor;pos=p;area={p.x,p.y,p.x,p.y};
-        gesture.start(p.x,p.y,GetMessageTime(),delay,holdSlop(scale));
+        gesture.start(p.x,p.y,GetMessageTime(),quick?0:delay,holdSlop(scale));
         SetCapture(h);
-        if(GetCapture()!=h||!SetTimer(win,1,16,nullptr)||!SetTimer(win,9,60000,nullptr))cancelSelection();
+        if(GetCapture()!=h||!SetTimer(win,1,50,nullptr)||!SetTimer(win,9,60000,nullptr))cancelSelection();
         return 0;
     }
     if(!gesture.pending)return 0;
@@ -238,11 +278,30 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==WM_NCHITTEST&&h==bar){POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)}; ScreenToClient(bar,&p); return p.x>=u(110)?HTCLIENT:HTCAPTION;}
     if(h==notice&&!savedPath.empty()){
         if(m==WM_SETCURSOR){SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;}
+        if(Card::active()){
+            int x=MulDiv(GET_X_LPARAM(l),96,scale),y=MulDiv(GET_Y_LPARAM(l),96,scale);
+            if(m==WM_LBUTTONDOWN&&x<164){
+                KillTimer(win,7);Card::drag(savedPath);SetTimer(win,7,7000,nullptr);return 0;
+            }
+            if(m==WM_LBUTTONUP){
+                if(y<40){if(x>356)ShowWindow(h,SW_HIDE);return 0;}
+                if(x<164)return 0;
+                if(y<84){
+                    if(relayButton)message(relaySend(savedPath)?L"等待确认":L"发送失败");
+                    return 0;
+                }
+                if(x<332){
+                    if(x>=223&&x<278)Card::ocr(savedPath);
+                    else Card::pin(savedPath,x>=278);
+                    ShowWindow(h,SW_HIDE);return 0;
+                }
+            }
+        }
         if(m==WM_LBUTTONUP){
             ShowWindow(notice,SW_HIDE);
             auto path=savedPath;savedPath.clear();
             RECT box{};GetClientRect(h,&box);
-            if(relayButton&&GET_X_LPARAM(l)>=box.right-u(140)){
+            if(path.substr(path.size()-4)!=L".png"&&relayButton&&GET_X_LPARAM(l)>=box.right-u(140)){
                 message(relaySend(path)?tr(L"已提交，等待确认",L"Queued"):tr(L"发送失败，请检查传输设置",L"Check transfer settings"));return 0;
             }
             auto item=ILCreateFromPathW(path.c_str());
@@ -269,6 +328,23 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
             if(vid&&lockWindow&&target.handle)IntersectRect(&box,&area,&target.bounds);
             OffsetRect(&box,-screen.left,-screen.top);
             bool valid=gesture.locked&&box.right-box.left>=6&&box.bottom-box.top>=6;
+            if(frozen){
+                Gdiplus::Graphics g(dc);
+                Gdiplus::SolidBrush shade(Gdiplus::Color(148,0,0,0));
+                if(valid)g.ExcludeClip(Gdiplus::Rect(box.left,box.top,box.right-box.left,box.bottom-box.top));
+                g.FillRectangle(&shade,0,0,int(r.right),int(r.bottom));g.ResetClip();
+                if(valid){
+                    Gdiplus::Pen thirds(Gdiplus::Color(75,255,255,255),1),bracket(Gdiplus::Color(255,255,255),3);
+                    for(int k:{1,2}){
+                        int xx=box.left+k*(box.right-box.left)/3,yy=box.top+k*(box.bottom-box.top)/3;
+                        g.DrawLine(&thirds,xx,int(box.top),xx,int(box.bottom));g.DrawLine(&thirds,int(box.left),yy,int(box.right),yy);
+                    }
+                    for(int i:{-1,1})for(int j:{-1,1}){
+                        int a=i==1?box.left:box.right,b=j==1?box.top:box.bottom;
+                        g.DrawLine(&bracket,a,b,a+i*u(14),b);g.DrawLine(&bracket,a,b,a,b+j*u(14));
+                    }
+                }
+            }
             for(int i=0;i<2;i++){
                 HPEN p=CreatePen(PS_SOLID,i?u(2):u(4),i?c:RGB(31,40,47));
                 auto old=SelectObject(dc,p);auto br=SelectObject(dc,GetStockObject(NULL_BRUSH));
@@ -276,6 +352,17 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
                 MoveToEx(dc,x-u(14),y,nullptr);LineTo(dc,x+u(14),y);
                 MoveToEx(dc,x,y-u(14),nullptr);LineTo(dc,x,y+u(14));
                 SelectObject(dc,old);SelectObject(dc,br);DeleteObject(p);
+            }
+            if(frozen&&frozen->w>=11&&frozen->h>=11){
+                int a=x+162>r.right?x-154:x+22,b=y>195?y-182:y+58;
+                int sx=clamp(x-5,0,frozen->w-11),sy=clamp(y-5,0,frozen->h-11);
+                fill(dc,{a-3,b-3,a+135,b+159},RGB(17,21,27));SetStretchBltMode(dc,COLORONCOLOR);
+                StretchBlt(dc,a,b,132,132,frozen->dc,sx,sy,11,11,SRCCOPY);
+                int xx=a+12*(x-sx),yy=b+12*(y-sy);RECT marker{xx,yy,xx+12,yy+12};
+                FrameRect(dc,&marker,(HBRUSH)GetStockObject(WHITE_BRUSH));
+                auto col=GetPixel(frozen->dc,x,y);wchar_t label[32];
+                swprintf(label,32,L"12×  #%02X%02X%02X",GetRValue(col),GetGValue(col),GetBValue(col));
+                text(dc,label,{a,b+132,a+132,b+158},RGB(34,227,181),normal,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
             }
             int a=x+u(20),b=y+u(18),hwid=valid?u(198):vid||gesture.locked?u(70):u(184);
             if(a+hwid>r.right)a=max(2,x-hwid-u(20));if(b+u(40)>r.bottom)b=y-u(56);
@@ -287,6 +374,7 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
                 (vid?tr(L"录屏",L"Record"):gesture.locked?tr(L"截图",L"Screenshot"):tr(L"截图  ·  继续按住录屏",L"Screenshot  ·  Hold for video"));
             text(dc,s,hint,RGB(255,255,255),normal,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
         }else{
+            if(h==notice&&Card::active()){Card::paint(dc);EndPaint(h,&ps);return 0;}
             fill(dc,r,RGB(37,37,40));r.left+=u(16);
             if(h==notice&&relayButton){
                 RECT b=r;b.left=b.right-u(140);fill(dc,b,green);
@@ -373,8 +461,15 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         layoutUI();return 0;
     }
     case WM_APP+91:showUpdate(w);return 0;
-    case Relay::finished: Relay::note(w?L"录屏已投递":L"发送失败");return 0;
-    case WM_HOTKEY:if(w==Relay::send)Relay::fromClipboard();return 0;
+    case WM_RENDERFORMAT:if(w==CF_DIB)renderDIB();return 0;
+    case WM_RENDERALLFORMATS:
+        if(OpenClipboard(h)){if(GetClipboardOwner()==h)renderDIB();CloseClipboard();}return 0;
+    case WM_DESTROYCLIPBOARD:promised.reset();return 0;
+    case photoReady:collectPhotos();return 0;
+    case Card::OCRReady:Card::finishOCR();return 0;
+    case Relay::dispatch:Relay::process();return 0;
+    case Relay::ended:Relay::disconnected(w);return 0;
+    case WM_HOTKEY:if(w==813)armSelection(true);else if(w==Relay::send)Relay::fromClipboard();return 0;
     case WM_CLOSE:ShowWindow(win,SW_HIDE);return 0;
     case Notify: if(l==NIN_BALLOONUSERCLICK){Relay::reveal();return 0;}
         if(l==WM_RBUTTONUP)popup();else if(l==WM_LBUTTONUP){if(state!=idle)show();else armSelection();}
@@ -384,6 +479,8 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
             int i=LOWORD(w)-DelayStart;save(L"time",i);delay=delays[i];syncUI();return 0;
         }
         switch(LOWORD(w)){
+        case WireSwitch:Relay::command(Relay::toggle);break;
+        case WirePing:if(Relay::ready()){if(hs_send(Relay::endpoint,1,nullptr,0))Relay::status(L"测速中…");}else if(!Relay::enabled)Relay::command(Relay::toggle);break;
         case CaptureOnce:armSelection();break;
         case Lang:if(state==idle){english=!english;save(L"english",english);update();}break;
         case Help:ui.help=!ui.help;ui.hover=-1;syncUI();break;
@@ -405,31 +502,30 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         case 821:checkUpdate();break;
         case Inbox:
             try{
-                if(!Relay::enabled){MessageBoxW(win,tr(L"请在托盘右键菜单中开启跨设备传输。",L"Enable transfer in the tray menu first."),title,MB_OK);break;}
-                if(Relay::enabled){
+                if(!Relay::root.empty()){
                     auto dir=Relay::inbox(false,false).parent_path();
                     Relay::inbox(false,true);
                     ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
                 }
-            }catch(...){Relay::note(L"共享目录不可用");}
+            }catch(...){Relay::note(L"本地收件箱不可用");}
             break;
         case LocalShots:
         case 820:{auto dir=folder(FOLDERID_Pictures);if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);break;}
         case FOLDER:{auto dir=folder();if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);else MessageBoxW(win,tr(L"无法打开视频文件夹。",L"Cannot open the Videos folder."),title,MB_ICONWARNING);break;}
         case STOP:stop();break;
         }return 0;
-    case WM_TIMER: if(w==Observe){observeHold();return 0;}
-        if(w==33){if(!armed&&!gesture.pending&&state!=snap)Relay::schedule();return 0;}
+    case WM_TIMER:
+        if(w==Observe){observeHold();return 0;}
+        if(w==35){KillTimer(win,35);collectPhotos();return 0;}if(w==34){KillTimer(win,34);try{Relay::listenWire();}catch(...){Relay::stop();}return 0;}
         if(w==9){if(armed||gesture.pending)cancelSelection();return 0;}
         if(w==1&&gesture.pending){
             auto old=gesture.mode;
-            if(gesture.tick(GetTickCount())!=old||(!freezeAttempted&&gesture.mode==Gesture::photo))
+            if(gesture.tick(GetTickCount())!=old||dirty||(!freezeAttempted&&gesture.mode==Gesture::photo))
                 drawGuide();
         }
         if(w==2)barUpdate();
-        if(w==7){KillTimer(win,7);ShowWindow(notice,SW_HIDE);}
+        if(w==7){POINT pt;RECT rc;GetCursorPos(&pt);GetWindowRect(notice,&rc);if(Card::active()&&PtInRect(&rc,pt))return 0;KillTimer(win,7);ShowWindow(notice,SW_HIDE);}
         return 0;
-    case Render:drawGuide();return 0;
     case Take:
         clearGuide();
         if(w==0)state=idle;
@@ -439,13 +535,11 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
             if(!freezeAttempted&&!frozen){
                 ShowWindow(notice,SW_HIDE);DwmFlush();freezeDisplay();
             }
-            wstring saved;
-            bool copied=frozen&&snapshot(win,area,*frozen,saved);
+            std::shared_ptr<Frame> crop;
+            bool copied=frozen&&snapshot(win,area,*frozen,crop);
             state=idle;
-            if(!saved.empty())message(copied?tr(L"已复制 · 点击定位图片",L"Copied · Show in Explorer"):
-                                            tr(L"已保存 · 点击定位图片",L"Saved · Show in Explorer"),3500,saved);
-            else message(copied?tr(L"已复制，图片保存失败",L"Copied. Save failed."):
-                                tr(L"截图失败，请重试",L"Capture failed. Try again."),3500);
+            if(crop)savePhoto(crop,copied);
+            else message(tr(L"截图失败，请重试",L"Capture failed. Try again."));
         }else if(w==2)launchVideo();
         frozen.reset();return 0;
     case AudioError:
@@ -462,7 +556,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         if(movie.completed)message(tr(L"录屏已保存 · 点击定位视频",L"Saved · Show video in Explorer"),5600,movie.file);
         if(closing)DestroyWindow(win);return 0;
     }
-    case WM_DESTROY: KillTimer(win,Observe);Relay::stop();if(Relay::copier.joinable())Relay::copier.join();
+    case WM_DESTROY: KillTimer(win,Observe);Relay::stop();UnregisterHotKey(win,813);
         if(armed)cancelSelection();
         Shell_NotifyIconW(NIM_DELETE,&tray);
         PostQuitMessage(0);return 0;
@@ -483,7 +577,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
         }
         if(mutex)CloseHandle(mutex);return 0;
     }
-    CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    OleInitialize(nullptr);
     INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);
     ULONG_PTR token=0;Gdiplus::GdiplusStartupInput input;
     if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok)return 1;
@@ -497,7 +591,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
     win=CreateWindowExW(0,cls,title,flags,(GetSystemMetrics(SM_CXSCREEN)-width)/2,(GetSystemMetrics(SM_CYSCREEN)-height)/2,width,height,nullptr,nullptr,inst,nullptr);
     if(!win)return 1;
     DWORD round=2;DwmSetWindowAttribute(win,33,&round,sizeof(round));
-    MARGINS margin{1,1,1,1};DwmExtendFrameIntoClientArea(win,&margin);
+    MARGINS margin{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(win,&margin);
+    DWORD backdrop=3,dark=1;DwmSetWindowAttribute(win,38,&backdrop,sizeof(backdrop));DwmSetWindowAttribute(win,20,&dark,sizeof(dark));
+    if(!RegisterHotKey(win,813,MOD_ALT|MOD_NOREPEAT,'Q')){
+        ui.shortcut=RegisterHotKey(win,813,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'A')?L"Ctrl+Alt+A":L"托盘";
+    }
     init();Relay::initRelay();if(!wcsstr(GetCommandLineW(),L"--login"))ShowWindow(win,SW_SHOW);UpdateWindow(win);
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){
@@ -508,8 +606,9 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     if(updateWorker.joinable())updateWorker.join();
-    if(Relay::pendingScan.valid())Relay::pendingScan.wait();
+
     if(movie.worker.joinable()){movie.stop=true;movie.worker.join();}
     if(mutex)CloseHandle(mutex);
-    disposeBuffer();Gdiplus::GdiplusShutdown(token);CoUninitialize();return 0;
+    photos.clear();promised.reset();
+    disposeBuffer();Gdiplus::GdiplusShutdown(token);OleUninitialize();return 0;
 }

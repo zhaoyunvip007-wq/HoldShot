@@ -52,6 +52,7 @@ final class Pointer {
             guard let self, self.generation == ticket, !self.gesture.movie else { return }
             if case .success(let image) = result {
                 self.frozen = image
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment,performanceTime:.now)
                 self.overlay.draw(self.gesture,on:screen,frozen:image)
             } else {
                 self.overlay.message(tr("无法定格画面，请检查录屏权限","Cannot freeze screen. Check screen access."),on:screen)
@@ -161,25 +162,28 @@ final class Pointer {
             defer { self.busy = false }
             do {
                 let image = try await frame.value
-                let data = try await Task.detached(priority:.userInitiated) {
-                    try cropPNG(image,size:size,region:region)
-                }.value
-                self.finishShot(data,screen)
+                let pixels=region.applying(CGAffineTransform(scaleX:CGFloat(image.width)/size.width,y:CGFloat(image.height)/size.height)).integral
+                guard let crop=image.cropping(to:pixels) else{throw ShotError.encode}
+                finishImage(crop,screen)
             } catch {
                 self.overlay.message(tr("截图失败，请检查录屏权限并重新打开 HoldShot","Check screen access and reopen HoldShot"),on:screen,duration:3.5)
             }
         }
     }
     func finishShot(_ data:Data,_ screen:NSScreen) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        let copied = pb.setData(data,forType:.png)
-        do {
-            let url = try ShotFile.save(data)
-            let title = copied ? tr("已复制并保存","Copied & saved") : tr("已保存，复制失败","Saved, copy failed")
-            self.overlay.message(title + "  ·  " + url.lastPathComponent,on:screen,duration:3.5,file:url)
-        } catch {
-            self.overlay.message(copied ? tr("已复制，图片保存失败","Copied, but could not save PNG") : tr("图片复制和保存失败","Could not copy or save PNG"),on:screen,duration:4)
+        guard let image=NSBitmapImageRep(data:data)?.cgImage else{return}
+        finishImage(image,screen)
+    }
+    private func finishImage(_ crop:CGImage,_ screen:NSScreen) {
+        let copied=ImagePromise.publish(crop)
+        let promise=copied ? (ImagePromise.latest ?? ImagePromise(crop)) : ImagePromise(crop)
+        let auto=bridge.automatic && bridge.ready
+        let sent=auto && bridge.sendPixels(crop)
+        Task { @MainActor in
+            guard let data=await promise.png.value,let url=try? await Task.detached(operation:{try ShotFile.save(data)}).value else{
+                self.overlay.message("PNG 保存失败",on:screen);return
+            }
+            ShotCard.show(crop,url,on:screen,sent ? "已提交至 Wire":copied ? "已复制 · 拖动缩略图":"已保存 · 复制失败")
         }
     }
 }

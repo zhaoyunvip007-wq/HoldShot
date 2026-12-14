@@ -152,24 +152,10 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         }
         NotificationCenter.default.addObserver(self,selector:#selector(reconnectMouse),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         pointer.browsersOnly = !everywhere
-        let content = NSHostingController(rootView:SettingsView(model:self))
-        content.sizingOptions = []
-        window = NSWindow(contentViewController:content)
-        window.styleMask = [.titled,.closable,.miniaturizable,.fullSizeContentView]
-        window.title = "HoldShot"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
-        window.isMovableByWindowBackground = true
-        window.setContentSize(NSSize(width:440,height:388))
-        window.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
-        window.center()
         refresh()
         if !CommandLine.arguments.contains("--login") { show() }
-        Timer.scheduledTimer(withTimeInterval:1.5,repeats:true) { [weak self] _ in
-            guard let self, !self.paused, !self.selecting, !self.active, !self.pointer.running,
-                  self.window.isVisible || self.screen else { return }
-            self.refresh()
+        NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main){_ in
+            if !bridge.paused{bridge.stop();bridge.start()}
         }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {
@@ -251,9 +237,26 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     }
     @objc func toggle() { paused.toggle() }
     @objc func language() { english.toggle() }
-    func hide() { page = 0; window.orderOut(nil) }
+    func hide() { page = 0; window?.orderOut(nil) }
     @objc func quit() { NSApp.terminate(nil) }
+    private func prepareWindow(){
+        guard window == nil else{return}
+        let content = NSHostingController(rootView:SettingsView(model:self))
+        content.sizingOptions = []
+        window = NSWindow(contentViewController:content)
+        window.styleMask = [.titled,.closable,.miniaturizable,.fullSizeContentView]
+        window.isOpaque=false;window.backgroundColor = .clear;window.appearance=NSAppearance(named:.darkAqua)
+        window.title = "HoldShot"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isReleasedWhenClosed = false
+        window.isMovableByWindowBackground = true
+        window.setContentSize(NSSize(width:440,height:474))
+        window.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
+        window.center()
+    }
     @objc func show() {
+        prepareWindow()
         refresh()
         page = 0
         NSApp.unhide(nil)
@@ -263,11 +266,11 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     }
     @objc func practice() {
         if let url = Bundle.main.url(forResource:"Practice",withExtension:"html") {
-            if NSWorkspace.shared.open(url) { window.orderOut(nil) }
+            if NSWorkspace.shared.open(url) { window?.orderOut(nil) }
         }
     }
     @objc private func reconnectMouse(_ note:Notification) {
-        guard window != nil else { return }
+        guard item != nil else { return }
         pointer.stop()
         refresh()
     }

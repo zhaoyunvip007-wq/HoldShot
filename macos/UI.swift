@@ -1,11 +1,12 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @ObservedObject var wire=bridge
     @ObservedObject var model: Controller
     private var ready: Bool { model.screen }
     private func card<Content:View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(spacing:0,content:content)
-            .background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:15))
+            .background(Color.white.opacity(0.065),in:RoundedRectangle(cornerRadius:15))
             .shadow(color:.black.opacity(0.055),radius:1,y:1)
     }
     private func row<Content:View>(_ icon:String,_ tint:Color,_ name:String,@ViewBuilder _ control: () -> Content) -> some View {
@@ -97,7 +98,7 @@ struct SettingsView: View {
             Divider()
             hint(tr("取消","Cancel"),tr("拖回起点松手，或在倒计时内取消。","Drag back or cancel the countdown."))
             Divider()
-            hint(tr("查找文件","Find file"),tr("点击保存提示，在访达中定位文件。","Click a save banner to reveal the file."))
+            hint(tr("查找文件","Find file"),tr("拖动缩略图，或点「定位」查看文件。","Drag the thumbnail or reveal its file."))
         }
     }
     var body: some View {
@@ -118,6 +119,18 @@ struct SettingsView: View {
                     Toggle(model.state,isOn:Binding(get:{!model.paused},set:{model.paused = !$0})).foregroundStyle(.secondary)
                 }
             }.frame(height:72).padding(.trailing,14)
+            HStack(spacing:12) {
+                Image(systemName:"cable.connector.horizontal").font(.title2).foregroundStyle(.mint)
+                VStack(alignment:.leading,spacing:5){
+                    Text(wire.device.isEmpty ? "HoldShot Wire" : "Mac  ⇄  "+wire.device).font(.headline).lineLimit(1)
+                    Text(wire.summary+"  ·  "+wire.latency).minimumScaleFactor(0.75).font(.system(size:11,design:.monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+                if !wire.paused{
+                    Button(wire.peer ? "测速":"配对",action:wire.configure).buttonStyle(.borderedProminent).tint(.mint)
+                }
+                Toggle("Wire",isOn:Binding(get:{!wire.paused},set:{_ in wire.toggle()})).labelsHidden()
+            }.padding(.horizontal,16).frame(height:74).background(Color.mint.opacity(0.10),in:RoundedRectangle(cornerRadius:15)).padding(.bottom,12)
             Group {
                 switch model.page {
                 case 1: help
@@ -141,18 +154,18 @@ struct SettingsView: View {
                             .fontWeight(.semibold).foregroundStyle(.blue).frame(width:64,height:32)
                     }
                     Button(tr("退出","Quit"),action:model.quit).frame(width:57,height:32)
-                        .background(Color(nsColor:.controlBackgroundColor),in:Capsule())
+                        .background(Color.white.opacity(0.065),in:Capsule())
                 }
                 Button {
                     if model.page == 0 { model.hide() } else { model.page = 0 }
                 } label: {
                     Text(model.page == 0 ? tr("收起","Hide") : tr("返回","Back"))
-                        .fontWeight(.semibold).foregroundStyle(.white).frame(width:100,height:32)
-                        .background(.blue,in:Capsule())
+                        .fontWeight(.semibold).foregroundStyle(.black).frame(width:100,height:32)
+                        .background(.mint,in:Capsule())
                 }
             }.buttonStyle(.plain).padding(.leading,8).frame(height:60)
         }.font(.system(size:14)).toggleStyle(.switch).tint(.green)
-            .padding(.top,26).padding(.horizontal,20).frame(width:440,height:388)
-            .background(Color(nsColor:.windowBackgroundColor)).ignoresSafeArea()
+            .padding(.top,26).padding(.horizontal,20).frame(width:440,height:474)
+            .background(Color(red:0.067,green:0.082,blue:0.106).opacity(0.82)).background(.ultraThinMaterial).preferredColorScheme(.dark).ignoresSafeArea()
     }
 }
