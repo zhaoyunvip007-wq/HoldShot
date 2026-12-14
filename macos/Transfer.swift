@@ -212,7 +212,7 @@ class Bridge:NSObject {
   let h=InstallEventHandler(GetApplicationEventTarget(),{ _,event,_ in
    guard let event=event else{return OSStatus(eventNotHandledErr)}
    var id=EventHotKeyID(signature:0,id:0)
-   guard GetEventParameter(event,EventParamName(kEventParamDirectObject),EventParamType(typeEventHotKeyID),nil,UInt32(MemoryLayout<EventHotKeyID>.size),nil,&id)==noErr,id.signature==0x434c4950,id.id==1 else{return OSStatus(eventNotHandledErr)}
+   guard GetEventParameter(event,EventParamName(kEventParamDirectObject),EventParamType(typeEventHotKeyID),nil,MemoryLayout<EventHotKeyID>.size,nil,&id)==noErr,id.signature==0x434c4950,id.id==1 else{return OSStatus(eventNotHandledErr)}
    DispatchQueue.main.async{bridge.send()}
    return noErr
   },1,&spec,nil,&handler)
