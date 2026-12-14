@@ -9,6 +9,16 @@ int main(){
     }
     assert(!nativePress(L"Chrome_WidgetWin_1",true,false));
     assert(!nativePress(L"Notepad",true,false));
+    for(auto cls:{L"CabinetWClass",L"ExploreWClass",L"Progman",L"WorkerW"})assert(fileSurface(cls));
+    for(auto cls:{L"#32770",L"Shell_TrayWnd",L"Chrome_WidgetWin_1",L""})assert(!fileSurface(cls));
+    BlankSample spot{1,2,-70,180,200,7};
+    assert(spot.matches(1,2,-70,180,250,7));
+    assert(!spot.matches(1,2,-70,180,421,7));
+    assert(!spot.matches(1,2,-71,180,250,7));
+    assert(!spot.matches(1,2,-70,180,250,8));
+    assert(!spot.matches(1,3,-70,180,250,7));
+    assert(!spot.matches(3,2,-70,180,250,7));
+    assert(!BlankSample{}.matches(0,0,0,0,0,0));
     Gesture g;
     for(int d:{300,400,500,700}){
         auto press=[&](){g.start(-500,80,100,d,5);};

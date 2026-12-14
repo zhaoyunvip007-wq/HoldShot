@@ -72,3 +72,10 @@ Use Practice.html to check text selection, screenshot paste, countdown cancellat
 Use a normal non-elevated browser with Practice.html. Check that dragging immediately selects text, a brief hold with a small amount of pointer drift freezes the page, and a longer hold without movement reaches video mode. Confirm that dragging after the green crosshair keeps screenshot mode even past 1.2 s. Hide the panel, sleep and resume, and repeat.
 
 Repeat the hold on a local image in Photos, File Explorer, Notepad, the desktop, a popup menu and a window border. Test both drag directions, a negative-origin display, a tiny selection followed by a valid selection, and a selection spanning windows on one monitor. Check that pausing gestures disables the hold everywhere and resuming restores it. Check the clipboard and the saved PNG for the same region. Run a second copy while an older build is open to check the version warning.
+
+
+### Windows shell gesture check
+
+In an interactive Windows session, compile windows/list_test.cpp in place of app.cpp using the same libraries and a console entry point (omit -mwindows and -municode). It briefly creates a non-activating test list. Expect exit 0 with a native list item and a recognized blank background. This checks the control types independently of Explorer.
+
+For manual verification, use disposable files on the desktop and in Explorer. Double-click and drag a file, then start a screenshot and recording in empty space. Repeat after scrolling, changing views and resuming from sleep. Confirm that the tray option restores the 3.0.1 behavior. Check clipboard, PNG and MP4 transfer in each direction with the Mac preview before promoting a release.

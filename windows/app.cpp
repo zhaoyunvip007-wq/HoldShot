@@ -1,5 +1,6 @@
 #include "media.h"
 #include <windowsx.h>
+#include "blank.h"
 using namespace std;
 const wchar_t *title=L"HoldShot",*cls=L"HoldShot.Win11.Control",*panel=L"HoldShot.Win11.Guide";
 constexpr int AUDIO=101,PAUSE=102,FOLDER=103,QUIT=104,TRAY=105,STOP=108,SHOW=109;
@@ -9,7 +10,8 @@ HWND win,guide,bar,action,notice,audioButton,settingsButton;
 std::unique_ptr<Frame> frozen;
 Target target;
 constexpr int ProtectFiles=811,CaptureOnce=812;
-bool protectFiles=true;
+bool protectFiles=true,smartBlank=true;
+constexpr int SmartBlank=813;
 ULONGLONG allowUntil=0;
 bool lockWindow=true,freezeAttempted=false;
 wstring savedPath;
@@ -20,7 +22,7 @@ MouseHealth hookHealth;
 constexpr ULONG_PTR ourReplay=0x48534f54; // HSOT
 constexpr UINT versionQuery=WM_APP+20,RememberWindow=WM_APP+7;
 WPARAM pressNumber=0;
-constexpr LRESULT buildNumber=30001;
+constexpr LRESULT buildNumber=30002;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 Gesture gesture;
@@ -197,14 +199,18 @@ LRESULT CALLBACK mouse(int code,WPARAM msg,LPARAM data){
     // and lower-integrity input without discarding every driver event.
     if((e.flags&LLMHF_LOWER_IL_INJECTED)||
        ((e.flags&LLMHF_INJECTED)&&e.dwExtraInfo==ourReplay))return pass();
+    if(msg==WM_MOUSEWHEEL||msg==WM_MOUSEHWHEEL||msg==WM_RBUTTONDOWN)++Blank::epoch;
     if(msg==WM_LBUTTONDOWN){
         if(gesture.pending)clearGuide();
         const bool once=allowUntil>GetTickCount64();
         if(protectFiles&&!once){
             HWND hit=WindowFromPoint(e.pt);
             wchar_t clsName[128]{};
-            if(hit)GetClassNameW(GetAncestor(hit,GA_ROOT),clsName,128);
-            if(nativePress(clsName,protectFiles,once))return pass();
+            HWND root=GetAncestor(hit,GA_ROOT);
+            if(root)GetClassNameW(root,clsName,128);
+            bool blank=smartBlank&&fileSurface(clsName)&&Blank::matches(root,hit,e.pt);
+            ++Blank::epoch;
+            if(!blank&&nativePress(clsName,protectFiles,once))return pass();
         }
         frozen.reset();freezeAttempted=false;
         bool modified=(GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_SHIFT)|
@@ -235,6 +241,7 @@ LRESULT CALLBACK mouse(int code,WPARAM msg,LPARAM data){
     return up?1:pass();
 }
 void setHook(){
+    Blank::active=smartBlank&&protectFiles&&!paused;++Blank::epoch;
     KillTimer(win,9);hookHealth={};
     if(hook){UnhookWindowsHookEx(hook);hook=nullptr;}
     if(!paused){
@@ -256,6 +263,7 @@ void popup(){
     }else if(state==wait3||state==recording||state==starting)item(STOP,state==wait3?tr(L"取消录屏",L"Cancel"):tr(L"停止并保存",L"Stop and save"));
     if(state==idle){
         item(ProtectFiles,tr(L"桌面和文件夹保留原生点击",L"Native desktop and Explorer clicks"),protectFiles?MF_CHECKED:0);
+        if(protectFiles)item(SmartBlank,tr(L"空白处长按截图或录屏",L"Hold on empty file areas"),smartBlank?MF_CHECKED:0);
         if(protectFiles&&!paused)item(CaptureOnce,tr(L"允许下一次长按截图或录屏",L"Allow capture on next press"));
     }
     Relay::menu(m);item(FOLDER,tr(L"打开录屏文件夹",L"Open recordings"));AppendMenuW(m,MF_SEPARATOR,0,nullptr);item(QUIT,tr(L"退出",L"Quit"));
@@ -340,6 +348,7 @@ void init(){
     normal=font(14,400);
     sound=pref(L"audio",0)==1;lockWindow=pref(L"lockWindow",1)==1;
     protectFiles=pref(L"ProtectFiles",1)!=0;
+    smartBlank=pref(L"SmartBlank",1)!=0;
     delay=delays[clamp(pref(L"time",1),0,3)];
     for(auto a:controls){
         HWND btn=child(win,L"BUTTON",a.name,a.id,a.x,a.y,a.w,a.h,BS_OWNERDRAW|WS_TABSTOP);
@@ -364,19 +373,19 @@ void init(){
 LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==versionQuery)return buildNumber;
     if(taskbar&&m==taskbar){
-        Shell_NotifyIconW(NIM_ADD,&tray);hookHealth.reconnect=true;return 0;
+        Shell_NotifyIconW(NIM_ADD,&tray);++Blank::epoch;hookHealth.reconnect=true;return 0;
     }
     switch(m){
     case RememberWindow:rememberWindow(w);return 0;
     case WM_POWERBROADCAST:
         if(w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND){
             if(gesture.pending){clearGuide();frozen.reset();}
-            hookHealth.reconnect=true;
+            ++Blank::epoch;hookHealth.reconnect=true;
         }
         return TRUE;
     case WM_DISPLAYCHANGE:
         if(gesture.pending){clearGuide();frozen.reset();}
-        hookHealth.reconnect=true;
+        ++Blank::epoch;hookHealth.reconnect=true;
         return 0;
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:paintPanel();return 0;
@@ -413,7 +422,11 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         }
         switch(LOWORD(w)){
         case ProtectFiles:
-            protectFiles=!protectFiles;allowUntil=0;save(L"ProtectFiles",protectFiles);break;
+            protectFiles=!protectFiles;allowUntil=0;save(L"ProtectFiles",protectFiles);
+            ++Blank::epoch;Blank::active=smartBlank&&protectFiles&&!paused;break;
+        case SmartBlank:
+            smartBlank=!smartBlank;save(L"SmartBlank",smartBlank);
+            ++Blank::epoch;Blank::active=smartBlank&&protectFiles&&!paused;break;
         case CaptureOnce:
             allowUntil=GetTickCount64()+15000;
             message(tr(L"15 秒内长按一次，截图或录屏",L"Hold within 15 seconds to capture"),1800);break;
@@ -504,8 +517,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
         }
         if(active!=buildNumber){
             english=pref(L"english",0)==1;
-            MessageBoxW(nullptr,tr(L"已有其他版本运行或未响应。请先保存录屏，从托盘退出原程序，再打开 HoldShot 3.0.1。",
-                L"Another version is running or not responding. Save any recording, quit from the tray, and reopen HoldShot 3.0.1."),title,MB_ICONINFORMATION|MB_TOPMOST);
+            MessageBoxW(nullptr,tr(L"已有其他版本运行或未响应。请先保存录屏，从托盘退出原程序，再打开 HoldShot 3.0.2。",
+                L"Another version is running or not responding. Save any recording, quit from the tray, and reopen HoldShot 3.0.2."),title,MB_ICONINFORMATION|MB_TOPMOST);
         }
         CloseHandle(mutex);return 0;
     }
@@ -524,7 +537,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
     if(!win)return 1;
     DWORD round=2;DwmSetWindowAttribute(win,33,&round,sizeof(round));
     MARGINS margin{1,1,1,1};DwmExtendFrameIntoClientArea(win,&margin);
-    SetPropW(win,L"MWRelayNative",reinterpret_cast<HANDLE>(1));init();Relay::initRelay();if(!wcsstr(GetCommandLineW(),L"--login"))ShowWindow(win,SW_SHOW);UpdateWindow(win);
+    SetPropW(win,L"MWRelayNative",reinterpret_cast<HANDLE>(1));init();Blank::start();Relay::initRelay();if(!wcsstr(GetCommandLineW(),L"--login"))ShowWindow(win,SW_SHOW);UpdateWindow(win);
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){
         if(msg.message==WM_KEYDOWN && msg.wParam==VK_ESCAPE && (msg.hwnd==win||IsChild(win,msg.hwnd))){
@@ -533,6 +546,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
         if(IsWindowVisible(win)&&IsDialogMessageW(win,&msg))continue;
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
+    Blank::stop();
     if(movie.worker.joinable()){movie.stop=true;movie.worker.join();}
     if(mutex)CloseHandle(mutex);
     disposeBuffer();Gdiplus::GdiplusShutdown(token);CoUninitialize();return 0;

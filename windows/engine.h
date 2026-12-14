@@ -18,6 +18,18 @@ inline bool shellSurface(const wchar_t* cls){
 inline bool nativePress(const wchar_t* cls,bool protect,bool once){
     return protect&&!once&&(!*cls||shellSurface(cls));
 }
+inline bool fileSurface(const wchar_t* cls){
+    return !std::wcscmp(cls,L"CabinetWClass")||!std::wcscmp(cls,L"ExploreWClass")||
+           !std::wcscmp(cls,L"Progman")||!std::wcscmp(cls,L"WorkerW");
+}
+struct BlankSample {
+    uintptr_t root=0,leaf=0;
+    int x=0,y=0;
+    uint64_t stamp=0,epoch=0;
+    bool matches(uintptr_t r,uintptr_t h,int px,int py,uint64_t now,uint64_t serial)const{
+        return root&&leaf&&root==r&&leaf==h&&px==x&&py==y&&epoch==serial&&now-stamp<=220;
+    }
+};
 struct Gesture {
     enum Result { pass, held, replay, photo, video, cancel };
     int x=0,y=0,threshold=5,delay=400;

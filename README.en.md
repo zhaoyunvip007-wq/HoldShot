@@ -1,6 +1,6 @@
 # HoldShot · Hold and drag to capture or record
 
-**3.0 preview** includes transfers. Build this branch. Downloads below are stable builds. Quit standalone MW Relay. Put the absolute shared root path in UTF-8 share.txt beside the Windows executable. Connect the same SMB share in the Mac menu using a unique volume name. Use the tray or menu bar to send the clipboard, or click Send on capture banners. Auto-send and auto-save default off. Receiving replaces your clipboard. Only the latest text or image per direction is kept for 30 seconds. Videos persist in Exchange/06 MW Relay. Use a private trusted share since anyone with write access can replace incoming data.
+**Windows 3.0.2 preview** includes transfers. Build this branch. Downloads below are stable builds. Quit standalone MW Relay. Put the absolute shared root path in UTF-8 share.txt beside the Windows executable. Connect the same SMB share in the Mac menu using a unique volume name. Use the tray or menu bar to send the clipboard, or click Send on capture banners. Auto-send and auto-save default off. Receiving replaces your clipboard. Only the latest text or image per direction is kept for 30 seconds. Videos persist in Exchange/06 MW Relay. Use a private trusted share since anyone with write access can replace incoming data.
 
 No keyboard shortcuts. Drag immediately to select text, hold for 0.4 seconds to copy an image, or wait 1.2 seconds to record.
 
@@ -19,9 +19,9 @@ Audio is off by default. Enable **System audio & mic** to mix system playback wi
 
 ### Windows · Capture local images and other apps
 
-Hold the left button still in Photos, Explorer, documents or a browser until the green crosshair appears, then drag. You can start on the desktop, a menu or a window edge and span several windows on one display. Window locking affects recordings only.
+Hold the left button still in Photos, Explorer, documents or a browser until the green crosshair appears, then drag. On the desktop or in Explorer, rest the pointer on empty list space before holding. Icons retain native clicks. If detection is unavailable, choose “Allow capture on next press” in the tray and hold within 15 seconds. Turn off “Hold on empty file areas” to restore the 3.0.1 behavior. Window locking affects recordings only.
 
-**Hide** keeps gestures running. **Quit** exits the app. Quit the older copy from the tray before upgrading. Check for **2.3.2** and **Enabled**. HoldShot controls, modifier clicks, secure desktops and protected content are outside normal capture.
+**Hide** keeps gestures running. **Quit** exits the app. Quit the older copy from the tray before upgrading. Check for **3.0.2** and **Enabled**. HoldShot controls, modifier clicks, secure desktops and protected content are outside normal capture.
 
 ### Freeze a screenshot or lock a window
 

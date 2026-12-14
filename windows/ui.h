@@ -58,7 +58,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     box(0,0,W,H,0,paper);
     c.logo(18,14,50);
     txt(76,39,220,s.help?tr(L"手势帮助",L"Gestures"):L"HoldShot",22,ink,0,true);
-    if(!s.help)txt(192,41,72,L"3.0.1",12,muted);
+    if(!s.help)txt(192,41,72,L"3.0.2",12,muted);
     if(s.busy){
         box(302,23,100,32,16,0xFFE4E3);
         txt(302,39,100,s.saving?tr(L"保存中",L"Saving"):tr(L"停止录屏",L"Stop"),14,0xBF272D,1,true);
