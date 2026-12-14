@@ -41,7 +41,7 @@ inline bool allowedControl(int id,const ViewState& s){
 template<class Canvas>void scene(Canvas& c,const ViewState& s){
     constexpr int paper=0xF4F5F7,ink=0x1D1D1F,muted=0x686971,blue=0x087BFB,white=0xffffff,divider=0xE9E9ED;
     auto box=[&](float x,float y,float w,float h,float rad,int color){c.box(x,y,w,h,rad,color);};
-    auto txt=[&](int x,int cy,int w,const wstring &value,int size=15,int color=ink,int align=0,bool bold=false){
+    auto txt=[&](int x,int cy,int w,const wstring &value,int size=15,int color=0x1D1D1F,int align=0,bool bold=false){
         c.label(x,cy,w,value,size,color,align,bold);
     };
     auto line=[&](float x,float y,float a,float b,float width,int color){c.line(x,y,a,b,width,color);};
@@ -58,7 +58,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     box(0,0,W,H,0,paper);
     c.logo(18,14,50);
     txt(76,39,220,s.help?tr(L"手势帮助",L"Gestures"):L"HoldShot",22,ink,0,true);
-    if(!s.help)txt(192,41,72,L"2.3.2",12,muted);
+    if(!s.help)txt(192,41,72,L"3.0 预览",12,muted);
     if(s.busy){
         box(302,23,100,32,16,0xFFE4E3);
         txt(302,39,100,s.saving?tr(L"保存中",L"Saving"):tr(L"停止录屏",L"Stop"),14,0xBF272D,1,true);
@@ -137,3 +137,4 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     for(auto a:controls)if(s.focus==a.id&&visibleControl(a.id,s))
         line(a.x+6,a.y+a.h-1,a.x+a.w-6,a.y+a.h-1,2,blue);
 }
+

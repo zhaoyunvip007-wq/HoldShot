@@ -17,7 +17,7 @@ MouseHealth hookHealth;
 constexpr ULONG_PTR ourReplay=0x48534f54; // HSOT
 constexpr UINT versionQuery=WM_APP+20,RememberWindow=WM_APP+7;
 WPARAM pressNumber=0;
-constexpr LRESULT buildNumber=20302;
+constexpr LRESULT buildNumber=30000;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 Gesture gesture;
@@ -51,42 +51,12 @@ void update(){
     wstring tip=wstring(title)+L"  ·  "+(busy?progress:paused?tr(L"已暂停",L"Paused"):sound?tr(L"有声录屏",L"Audio on"):tr(L"纯视频",L"Muted"));
     wcsncpy_s(tray.szTip,tip.c_str(),_TRUNCATE);Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
-// Only a basename crosses this local, per-user interface.
-wstring relayFolder(){
-    PWSTR home=nullptr;
-    if(FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&home)))return {};
-    wstring result=wstring(home)+L"\\MWRelayLink\\";
-    CoTaskMemFree(home);return result;
-}
-bool relayButton=false;
-bool relayReady(bool& automatic){
-    automatic=false;
-    auto dir=relayFolder(); if(dir.empty())return false;
-    WIN32_FILE_ATTRIBUTE_DATA a{};FILETIME now;
-    if(!GetFileAttributesExW((dir+L"live").c_str(),GetFileExInfoStandard,&a))return false;
-    GetSystemTimeAsFileTime(&now);
-    auto ticks=[](FILETIME f){return (ULONGLONG(f.dwHighDateTime)<<32)|f.dwLowDateTime;};
-    if(ticks(now)-ticks(a.ftLastWriteTime)>100000000)return false;
-    automatic=GetFileAttributesW((dir+L"auto").c_str())!=INVALID_FILE_ATTRIBUTES;
-    return true;
-}
-bool relaySend(const wstring& file){
-    bool unused;if(!relayReady(unused))return false;
-    auto name=file.substr(file.find_last_of(L"\\/")+1);
-    auto path=relayFolder()+to_wstring(GetCurrentProcessId())+L"-"+to_wstring(GetTickCount64());
-    auto tmp=path+L".tmp";
-    auto f=CreateFileW(tmp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if(f==INVALID_HANDLE_VALUE)return false;
-    char buf[1024];int n=WideCharToMultiByte(CP_UTF8,0,name.c_str(),int(name.size()),buf,sizeof(buf),nullptr,nullptr);
-    DWORD count=0;bool ok=n>0&&WriteFile(f,buf,n,&count,nullptr)&&count==DWORD(n);CloseHandle(f);
-    if(ok&&MoveFileW(tmp.c_str(),(path+L".send").c_str()))return true;
-    DeleteFileW(tmp.c_str());return false;
-}
+#include "relay.h"
 void message(wstring s,int duration=2100,wstring file={}){
     toast=s;savedPath=file;
     bool automatic=false;relayButton=!file.empty()&&relayReady(automatic);
     if(relayButton&&automatic&&file.size()>4&&file.substr(file.size()-4)==L".png"&&relaySend(file)){
-        relayButton=false;toast=tr(L"截图已交给 MW Relay",L"Screenshot queued");
+        relayButton=false;toast=tr(L"截图已提交传输",L"Screenshot queued");
     }
     auto style=GetWindowLongPtrW(notice,GWL_EXSTYLE);
     SetWindowLongPtrW(notice,GWL_EXSTYLE,file.empty()?style|WS_EX_TRANSPARENT:style&~WS_EX_TRANSPARENT);
@@ -273,7 +243,7 @@ void popup(){
     if(state==idle){
         item(PAUSE,paused?tr(L"恢复手势",L"Resume"):tr(L"暂停手势",L"Pause"));
     }else if(state==wait3||state==recording||state==starting)item(STOP,state==wait3?tr(L"取消录屏",L"Cancel"):tr(L"停止并保存",L"Stop and save"));
-    item(FOLDER,tr(L"打开录屏文件夹",L"Open recordings"));AppendMenuW(m,MF_SEPARATOR,0,nullptr);item(QUIT,tr(L"退出",L"Quit"));
+    Relay::menu(m);item(FOLDER,tr(L"打开录屏文件夹",L"Open recordings"));AppendMenuW(m,MF_SEPARATOR,0,nullptr);item(QUIT,tr(L"退出",L"Quit"));
     POINT p;GetCursorPos(&p);SetForegroundWindow(win);menuOpen=true;
     int cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,win,nullptr);
     menuOpen=false;DestroyMenu(m);PostMessageW(win,WM_NULL,0,0);
@@ -288,7 +258,7 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
             auto path=savedPath;savedPath.clear();
             RECT box{};GetClientRect(h,&box);
             if(relayButton&&GET_X_LPARAM(l)>=box.right-u(140)){
-                message(relaySend(path)?tr(L"已交给 MW Relay",L"Queued in MW Relay"):tr(L"请启动 MW Relay",L"Start MW Relay"));return 0;
+                message(relaySend(path)?tr(L"已提交传输",L"Queued"):tr(L"发送失败，请检查传输设置",L"Check transfer settings"));return 0;
             }
             auto item=ILCreateFromPathW(path.c_str());
             auto status=item?SHOpenFolderAndSelectItems(item,0,nullptr,0):E_FAIL;
@@ -415,11 +385,13 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         }
         layoutUI();return 0;
     }
+    case Relay::finished: Relay::note(w?L"录屏已投递":L"发送失败");return 0;
+    case WM_HOTKEY:if(w==Relay::send)Relay::fromClipboard();return 0;
     case WM_CLOSE:ShowWindow(win,SW_HIDE);return 0;
-    case Notify:
+    case Notify: if(l==NIN_BALLOONUSERCLICK){Relay::reveal();return 0;}
         if(l==WM_RBUTTONUP)popup();else if(l==WM_LBUTTONUP)show();
         return 0;
-    case WM_COMMAND:
+    case WM_COMMAND: if(Relay::command(LOWORD(w)))return 0;
         if(HIWORD(w)==BN_CLICKED&&LOWORD(w)>=DelayStart&&LOWORD(w)<DelayStart+4&&state==idle){
             int i=LOWORD(w)-DelayStart;save(L"time",i);delay=delays[i];syncUI();return 0;
         }
@@ -444,7 +416,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         case FOLDER:{auto dir=folder();if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);else MessageBoxW(win,tr(L"无法打开视频文件夹。",L"Cannot open the Videos folder."),title,MB_ICONWARNING);break;}
         case STOP:stop();break;
         }return 0;
-    case WM_TIMER:
+    case WM_TIMER: if(w==33){if(!gesture.pending&&state!=snap)Relay::poll();return 0;}
         if(w==9&&hook&&!paused){
             POINT p{};
             bool ready=state==idle&&!menuOpen&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000);
@@ -493,7 +465,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         if(movie.completed)message(tr(L"录屏已保存 · 点击定位视频",L"Saved · Show video in Explorer"),5600,movie.file);
         if(closing)DestroyWindow(win);return 0;
     }
-    case WM_DESTROY:
+    case WM_DESTROY: Relay::stop();if(Relay::copier.joinable())Relay::copier.join();
         if(hook)UnhookWindowsHookEx(hook);
         Shell_NotifyIconW(NIM_DELETE,&tray);
         PostQuitMessage(0);return 0;
@@ -511,8 +483,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
         }
         if(active!=buildNumber){
             english=pref(L"english",0)==1;
-            MessageBoxW(nullptr,tr(L"已有其他版本运行或未响应。请先保存录屏，从托盘退出原程序，再打开 HoldShot 2.3.2。",
-                L"Another version is running or not responding. Save any recording, quit from the tray, and reopen HoldShot 2.3.2."),title,MB_ICONINFORMATION|MB_TOPMOST);
+            MessageBoxW(nullptr,tr(L"已有其他版本运行或未响应。请先保存录屏，从托盘退出原程序，再打开 HoldShot 3.0.0。",
+                L"Another version is running or not responding. Save any recording, quit from the tray, and reopen HoldShot 3.0.0."),title,MB_ICONINFORMATION|MB_TOPMOST);
         }
         CloseHandle(mutex);return 0;
     }
@@ -531,7 +503,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
     if(!win)return 1;
     DWORD round=2;DwmSetWindowAttribute(win,33,&round,sizeof(round));
     MARGINS margin{1,1,1,1};DwmExtendFrameIntoClientArea(win,&margin);
-    SetPropW(win,L"MWRelayNative",reinterpret_cast<HANDLE>(1));init();ShowWindow(win,SW_SHOW);UpdateWindow(win);
+    SetPropW(win,L"MWRelayNative",reinterpret_cast<HANDLE>(1));init();Relay::initRelay();if(!wcsstr(GetCommandLineW(),L"--login"))ShowWindow(win,SW_SHOW);UpdateWindow(win);
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){
         if(msg.message==WM_KEYDOWN && msg.wParam==VK_ESCAPE && (msg.hwnd==win||IsChild(win,msg.hwnd))){

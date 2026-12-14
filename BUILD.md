@@ -19,11 +19,11 @@ cd macos
 tmp=$(mktemp -d)
 swiftc Language.swift MovieFile.swift LiveAudio.swift MovieTests.swift -o "$tmp/movie"
 "$tmp/movie"
-swiftc Language.swift Gesture.swift Capture.swift FreezeTests.swift -o "$tmp/freeze"
+swiftc Language.swift Gesture.swift Transfer.swift Capture.swift FreezeTests.swift -o "$tmp/freeze"
 "$tmp/freeze"
-swiftc Language.swift Gesture.swift Capture.swift PreviewTests.swift -o "$tmp/preview"
+swiftc Language.swift Gesture.swift Transfer.swift Capture.swift PreviewTests.swift -o "$tmp/preview"
 "$tmp/preview"
-swiftc Language.swift Gesture.swift Capture.swift MovieFile.swift LiveAudio.swift Recorder.swift HUDTests.swift -o "$tmp/hud"
+swiftc Language.swift Gesture.swift Transfer.swift Capture.swift MovieFile.swift LiveAudio.swift Recorder.swift HUDTests.swift -o "$tmp/hud"
 "$tmp/hud"
 ```
 

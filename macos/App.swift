@@ -106,6 +106,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item.menu = NSMenu()
         item.menu?.delegate = self
+        bridge.start()
         pointer.recorder = recorder
         pointer.lockWindow = lockWindow
         recorder.audio = sound
@@ -135,7 +136,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         window.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
         window.center()
         refresh()
-        show()
+        if !CommandLine.arguments.contains("--login") { show() }
         Timer.scheduledTimer(withTimeInterval:1.5,repeats:true) { [weak self] _ in
             guard let self, self.window.isVisible, !self.running, !self.paused else { return }
             self.refresh()
@@ -152,7 +153,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         recorder.stop()
         return .terminateLater
     }
-    func applicationWillTerminate(_ notification: Notification) { pointer.stop() }
+    func applicationWillTerminate(_ notification: Notification) { bridge.stop(); pointer.stop() }
     func refresh() {
         let ax = AXIsProcessTrusted()
         let sc = CGPreflightScreenCaptureAccess()
@@ -198,6 +199,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             add(paused ? tr("恢复手势","Resume") : tr("暂停手势","Pause"),#selector(toggle))
             if running { add(tr("打开试用网页","Practice"),#selector(practice)) }
         }
+        bridge.appendMenu(menu)
         menu.addItem(.separator())
         add(tr("退出 HoldShot","Quit HoldShot"),#selector(quit))
     }

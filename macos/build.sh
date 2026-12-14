@@ -13,7 +13,7 @@ iconutil --convert icns "$tmp/AppIcon.iconset" --output "$app/Contents/Resources
 cp Info.plist "$app/Contents/"
 cp ../Practice.html "$app/Contents/Resources/"
 for arch in arm64 x86_64; do
-  swiftc -swift-version 5 -target "$arch-apple-macos15.0" -O -whole-module-optimization -file-prefix-map "$PWD"=macos -module-name HoldShot Language.swift Gesture.swift Pointer.swift Capture.swift Recorder.swift LiveAudio.swift MovieFile.swift App.swift UI.swift -o "$tmp/$arch"
+  swiftc -swift-version 5 -target "$arch-apple-macos15.0" -O -whole-module-optimization -file-prefix-map "$PWD"=macos -module-name HoldShot Language.swift Gesture.swift Pointer.swift Transfer.swift Capture.swift Recorder.swift LiveAudio.swift MovieFile.swift App.swift UI.swift -o "$tmp/$arch"
 done
 lipo -create "$tmp/arm64" "$tmp/x86_64" -output "$app/Contents/MacOS/HoldShot"
 xattr -d com.apple.FinderInfo "$app" 2>/dev/null || true

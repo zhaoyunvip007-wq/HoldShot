@@ -1,6 +1,6 @@
 # HoldShot · Hold and drag to capture or record
 
-Integration preview with [MW Relay 0.5](https://github.com/zhaoyunvip007-wq/MW-Relay/tree/feature/holdshot-inbox-05). Build this branch for the Send button on capture banners. Screenshot auto-send defaults to off. Movies persist in the shared inbox.
+**3.0 preview** includes transfers. Build this branch. Downloads below are stable builds. Quit standalone MW Relay. Put the absolute shared root path in UTF-8 share.txt beside the Windows executable. Connect the same SMB share in the Mac menu using a unique volume name. Use the tray or menu bar to send the clipboard, or click Send on capture banners. Auto-send and auto-save default off. Receiving replaces your clipboard. Only the latest text or image per direction is kept for 30 seconds. Videos persist in Exchange/06 MW Relay. Use a private trusted share since anyone with write access can replace incoming data.
 
 No keyboard shortcuts. Drag immediately to select text, hold for 0.4 seconds to copy an image, or wait 1.2 seconds to record.
 

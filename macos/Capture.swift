@@ -87,16 +87,8 @@ func floatingPanel(_ frame: CGRect, _ view: NSView) -> NSPanel {
 }
 
 private enum RelayLink {
-    static var folder:URL {FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/MWRelayLink")}
-    static var ready:Bool {
-        guard let stamp=try? folder.appendingPathComponent("live").resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate else{return false}
-        return abs(stamp.timeIntervalSinceNow)<10
-    }
-    static func send(_ url:URL)->Bool {
-        guard ready else{return false}
-        do{try Data(url.lastPathComponent.utf8).write(to:folder.appendingPathComponent(UUID().uuidString+".send"),options:.atomic);return true}
-        catch{return false}
-    }
+    static var ready:Bool {bridge.ready}
+    static func send(_ file:URL)->Bool {bridge.sendFile(file)}
 }
 private final class RevealButton: NSButton {
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool { true }
@@ -137,8 +129,8 @@ final class Overlays {
         toast?.orderOut(nil)
         var offer=file != nil && RelayLink.ready
         var title=s
-        if offer,let file,file.pathExtension=="png", FileManager.default.fileExists(atPath:RelayLink.folder.appendingPathComponent("auto").path),RelayLink.send(file){
-            offer=false;title=tr("截图已交给 MW Relay","Screenshot queued")
+        if offer,let file,file.pathExtension=="png", bridge.automatic,RelayLink.send(file){
+            offer=false;title=tr("截图已投递","Screenshot queued")
         }
         let extra:CGFloat=offer ? 146 : 0
         let label = NSTextField(labelWithString:title + (file == nil ? "" : tr("    在访达中显示  ›","    Show in Finder  ›")))
