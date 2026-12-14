@@ -2,6 +2,13 @@
 #include <cassert>
 #include <cstdio>
 int main(){
+    for(auto cls:{L"CabinetWClass",L"ExploreWClass",L"Progman",L"WorkerW",L"#32770",L"Shell_TrayWnd",L"Shell_SecondaryTrayWnd",L""}){
+        assert(nativePress(cls,true,false));
+        assert(!nativePress(cls,true,true));
+        assert(!nativePress(cls,false,false));
+    }
+    assert(!nativePress(L"Chrome_WidgetWin_1",true,false));
+    assert(!nativePress(L"Notepad",true,false));
     Gesture g;
     for(int d:{300,400,500,700}){
         auto press=[&](){g.start(-500,80,100,d,5);};

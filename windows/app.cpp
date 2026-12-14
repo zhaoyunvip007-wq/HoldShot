@@ -8,6 +8,9 @@ HINSTANCE instance;
 HWND win,guide,bar,action,notice,audioButton,settingsButton;
 std::unique_ptr<Frame> frozen;
 Target target;
+constexpr int ProtectFiles=811,CaptureOnce=812;
+bool protectFiles=true;
+ULONGLONG allowUntil=0;
 bool lockWindow=true,freezeAttempted=false;
 wstring savedPath;
 HFONT normal;
@@ -17,7 +20,7 @@ MouseHealth hookHealth;
 constexpr ULONG_PTR ourReplay=0x48534f54; // HSOT
 constexpr UINT versionQuery=WM_APP+20,RememberWindow=WM_APP+7;
 WPARAM pressNumber=0;
-constexpr LRESULT buildNumber=30000;
+constexpr LRESULT buildNumber=30001;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 Gesture gesture;
@@ -196,12 +199,20 @@ LRESULT CALLBACK mouse(int code,WPARAM msg,LPARAM data){
        ((e.flags&LLMHF_INJECTED)&&e.dwExtraInfo==ourReplay))return pass();
     if(msg==WM_LBUTTONDOWN){
         if(gesture.pending)clearGuide();
+        const bool once=allowUntil>GetTickCount64();
+        if(protectFiles&&!once){
+            HWND hit=WindowFromPoint(e.pt);
+            wchar_t clsName[128]{};
+            if(hit)GetClassNameW(GetAncestor(hit,GA_ROOT),clsName,128);
+            if(nativePress(clsName,protectFiles,once))return pass();
+        }
         frozen.reset();freezeAttempted=false;
         bool modified=(GetAsyncKeyState(VK_CONTROL)|GetAsyncKeyState(VK_SHIFT)|
                        GetAsyncKeyState(VK_MENU)|GetAsyncKeyState(VK_LWIN)|GetAsyncKeyState(VK_RWIN))&0x8000;
         MONITORINFO m{};m.cbSize=sizeof(m);
         if(!GetMonitorInfoW(MonitorFromPoint(e.pt,MONITOR_DEFAULTTONEAREST),&m))return pass();
         if(!gesture.begin(e.pt.x,e.pt.y,e.time,delay,holdSlop(scale),modified,onControl(e.pt)))return pass();
+        allowUntil=0;
         screen=m.rcMonitor;pos=e.pt;area={pos.x,pos.y,pos.x,pos.y};
         target={};++pressNumber;
         if(lockWindow)PostMessageW(win,RememberWindow,pressNumber,0);
@@ -243,6 +254,10 @@ void popup(){
     if(state==idle){
         item(PAUSE,paused?tr(L"恢复手势",L"Resume"):tr(L"暂停手势",L"Pause"));
     }else if(state==wait3||state==recording||state==starting)item(STOP,state==wait3?tr(L"取消录屏",L"Cancel"):tr(L"停止并保存",L"Stop and save"));
+    if(state==idle){
+        item(ProtectFiles,tr(L"桌面和文件夹保留原生点击",L"Native desktop and Explorer clicks"),protectFiles?MF_CHECKED:0);
+        if(protectFiles&&!paused)item(CaptureOnce,tr(L"允许下一次长按截图或录屏",L"Allow capture on next press"));
+    }
     Relay::menu(m);item(FOLDER,tr(L"打开录屏文件夹",L"Open recordings"));AppendMenuW(m,MF_SEPARATOR,0,nullptr);item(QUIT,tr(L"退出",L"Quit"));
     POINT p;GetCursorPos(&p);SetForegroundWindow(win);menuOpen=true;
     int cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,win,nullptr);
@@ -324,6 +339,7 @@ void init(){
     auto font=[](int size,int weight){return CreateFontW(-u(size),0,0,0,weight,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei UI");};
     normal=font(14,400);
     sound=pref(L"audio",0)==1;lockWindow=pref(L"lockWindow",1)==1;
+    protectFiles=pref(L"ProtectFiles",1)!=0;
     delay=delays[clamp(pref(L"time",1),0,3)];
     for(auto a:controls){
         HWND btn=child(win,L"BUTTON",a.name,a.id,a.x,a.y,a.w,a.h,BS_OWNERDRAW|WS_TABSTOP);
@@ -396,6 +412,11 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
             int i=LOWORD(w)-DelayStart;save(L"time",i);delay=delays[i];syncUI();return 0;
         }
         switch(LOWORD(w)){
+        case ProtectFiles:
+            protectFiles=!protectFiles;allowUntil=0;save(L"ProtectFiles",protectFiles);break;
+        case CaptureOnce:
+            allowUntil=GetTickCount64()+15000;
+            message(tr(L"15 秒内长按一次，截图或录屏",L"Hold within 15 seconds to capture"),1800);break;
         case Lang:if(state==idle){english=!english;save(L"english",english);update();}break;
         case Help:ui.help=!ui.help;ui.hover=-1;syncUI();break;
         case HideApp:case IDCANCEL:
@@ -416,7 +437,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         case FOLDER:{auto dir=folder();if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);else MessageBoxW(win,tr(L"无法打开视频文件夹。",L"Cannot open the Videos folder."),title,MB_ICONWARNING);break;}
         case STOP:stop();break;
         }return 0;
-    case WM_TIMER: if(w==33){if(!gesture.pending&&state!=snap)Relay::poll();return 0;}
+    case WM_TIMER: if(w==33){if(!gesture.pending&&state!=snap)Relay::schedule();return 0;}
         if(w==9&&hook&&!paused){
             POINT p{};
             bool ready=state==idle&&!menuOpen&&!(GetAsyncKeyState(VK_LBUTTON)&0x8000);
@@ -483,8 +504,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
         }
         if(active!=buildNumber){
             english=pref(L"english",0)==1;
-            MessageBoxW(nullptr,tr(L"已有其他版本运行或未响应。请先保存录屏，从托盘退出原程序，再打开 HoldShot 3.0.0。",
-                L"Another version is running or not responding. Save any recording, quit from the tray, and reopen HoldShot 3.0.0."),title,MB_ICONINFORMATION|MB_TOPMOST);
+            MessageBoxW(nullptr,tr(L"已有其他版本运行或未响应。请先保存录屏，从托盘退出原程序，再打开 HoldShot 3.0.1。",
+                L"Another version is running or not responding. Save any recording, quit from the tray, and reopen HoldShot 3.0.1."),title,MB_ICONINFORMATION|MB_TOPMOST);
         }
         CloseHandle(mutex);return 0;
     }

@@ -3,6 +3,7 @@
 #include <vector>
 #include <chrono>
 #include <optional>
+#include <future>
 namespace Relay {
 namespace fs=std::filesystem;
 using Bytes=std::vector<unsigned char>;
@@ -115,28 +116,72 @@ void reveal(){
  auto pid=ILCreateFromPathW(lastFile.c_str());if(pid){SHOpenFolderAndSelectItems(pid,0,nullptr,0);ILFree(pid);}
  }}catch(...){note(L"保存失败，请检查共享");}
 }
-void poll(){
+struct Result{
+ fs::path incoming,video;
+ Bytes data;
+ bool pic=false;
+ bool recent=false;
+ fs::file_time_type stamp{};
+};
+std::future<Result> pendingScan;
+Result scan(fs::path folder,bool moviesDue){
+ Result r;
  try{
-  if(!ready())return;
+  if(!plain(folder)||!plain(folder.parent_path()))return r;
   for(auto name:{L"toWin.png",L"toWin.txt",L"toMac.png",L"toMac.txt"}){
-   auto p=wire/name;if(!plain(p))continue;
-   auto age=fs::file_time_type::clock::now()-fs::last_write_time(p);
-   if(!fs::is_regular_file(p))continue;
-   if(fs::file_size(p)>(p.extension()==L".png"?16777216:262144)||age>std::chrono::seconds(30)||age< -std::chrono::seconds(10)){fs::remove(p);continue;}
-   if(name[2]!=L'W')continue;
-   bool pic=p.extension()==L".png";auto b=read(p,pic?16777216:262144);
+   auto p=folder/name;if(!plain(p)||!fs::is_regular_file(p))continue;
+   auto stamp=fs::last_write_time(p);
+   auto age=fs::file_time_type::clock::now()-stamp;
+   bool pic=p.extension()==L".png";
+   if(fs::file_size(p)>(pic?16777216:262144)||age>std::chrono::seconds(30)||age< -std::chrono::seconds(10)){fs::remove(p);continue;}
+   if(name[2]!=L'W'||!r.incoming.empty())continue;
+   auto b=read(p,pic?16777216:262144);
    if(pic&&!png(b)){fs::remove(p);continue;}
-   if(!paste(b,pic))continue;
-   fs::remove(p);lastFile.clear();lastImage.clear();
+   r.incoming=p;r.stamp=stamp;r.pic=pic;r.data=std::move(b);
+  }
+  if(moviesDue){
+   auto dir=folder.parent_path();
+   for(auto part:{L"Exchange",L"06 MW Relay",L"Windows 收件箱",L"视频"}){
+    dir/=part;if(!plain(dir))return r;
+   }
+   for(auto& e:fs::directory_iterator(dir))
+    if(e.path().extension()==L".mp4"&&e.path()>r.video&&plain(e.path())&&e.is_regular_file())r.video=e.path();
+   if(!r.video.empty())r.recent=fs::file_time_type::clock::now()-fs::last_write_time(r.video)<std::chrono::seconds(30);
+  }
+ }catch(...){}
+ return r;
+}
+void deliver(Result r){
+ try{
+  if(!enabled)return;
+  if(!r.incoming.empty()){
+   auto& p=r.incoming;auto& b=r.data;bool pic=r.pic;
+   if(!plain(p)||fs::last_write_time(p)!=r.stamp||fs::file_time_type::clock::now()-r.stamp>std::chrono::seconds(30))return;
+   if(!paste(b,pic))return;
+   if(plain(p)&&fs::last_write_time(p)==r.stamp)fs::remove(p);
+   lastFile.clear();lastImage.clear();
    if(pic){lastImage=std::move(b);if(store)saveImage();note(store?L"收到截图 · 点击查看":L"截图已复制 · Ctrl+V 粘贴，点击保存并查看");}
    else note(L"收到文字 · Ctrl+V 粘贴");
+   return;
   }
-  static ULONGLONG next=0;if(GetTickCount64()<next)return;next=GetTickCount64()+4000;
-  static fs::path last;fs::path newest;
-  for(auto& entry:fs::directory_iterator(inbox(false,true)))if(entry.path().extension()==L".mp4"&&entry.path()>newest)newest=entry.path();
-  if(!newest.empty()&&last!=newest){if(!last.empty()||fs::file_time_type::clock::now()-fs::last_write_time(newest)<std::chrono::seconds(30)){
-   lastImage.clear();lastFile=newest;note(L"收到 Mac 录屏，点击查看");
-  }last=newest;}
+  static fs::path last;
+  if(!r.video.empty()&&last!=r.video){
+   if(!last.empty()||r.recent){lastImage.clear();lastFile=r.video;note(L"收到 Mac 录屏，点击查看");}
+   last=r.video;
+  }
+ }catch(...){}
+}
+// No directory walk or share probe on the mouse thread during idle polls.
+void schedule(){
+ try{
+  if(!enabled)return;
+  if(pendingScan.valid()){
+   if(pendingScan.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+   deliver(pendingScan.get());
+  }
+  static ULONGLONG next=0;auto now=GetTickCount64();bool due=now>=next;
+  if(due)next=now+4000;
+  pendingScan=std::async(std::launch::async,scan,wire,due);
  }catch(...){}
 }
 void stop(){

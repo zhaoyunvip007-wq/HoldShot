@@ -7,6 +7,17 @@ using std::min;
 using std::max;
 // Event timestamps are 32-bit millisecond counts. A late pointer event
 // must not move a timer-confirmed gesture backwards, even at rollover.
+#include <cwchar>
+// Leave both halves of a shell click or drag to Windows.
+inline bool shellSurface(const wchar_t* cls){
+    for(auto name:{L"CabinetWClass",L"ExploreWClass",L"Progman",L"WorkerW",
+                   L"Shell_TrayWnd",L"Shell_SecondaryTrayWnd",L"#32770"})
+        if(std::wcscmp(cls,name)==0)return true;
+    return false;
+}
+inline bool nativePress(const wchar_t* cls,bool protect,bool once){
+    return protect&&!once&&(!*cls||shellSurface(cls));
+}
 struct Gesture {
     enum Result { pass, held, replay, photo, video, cancel };
     int x=0,y=0,threshold=5,delay=400;
