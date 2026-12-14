@@ -8,7 +8,8 @@ HINSTANCE instance;
 HWND win,guide,bar,action,notice,audioButton,settingsButton;
 std::unique_ptr<Frame> frozen;
 Target target;
-constexpr int CaptureOnce=812;
+HoldObserver hold;
+constexpr int Observe=37;
 HWND selector=nullptr;
 bool armed=false;
 bool lockWindow=true,freezeAttempted=false;
@@ -16,7 +17,7 @@ wstring savedPath;
 HFONT normal;
 HICON icon;
 constexpr UINT versionQuery=WM_APP+20;
-constexpr LRESULT buildNumber=30004;
+constexpr LRESULT buildNumber=30005;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 Gesture gesture;
@@ -47,7 +48,7 @@ void show(){ui.help=false;syncUI();ShowWindow(win,SW_RESTORE);SetForegroundWindo
 void update(){
     const bool busy=state!=idle;
     syncUI();
-    wstring tip=wstring(title)+L"  ·  "+(busy?progress:paused?tr(L"已暂停",L"Paused"):tr(L"左键截图或录屏 · 右键设置",L"Click to capture · Right-click for settings"));
+    wstring tip=wstring(title)+L"  ·  "+(busy?progress:paused?tr(L"已暂停",L"Paused"):tr(L"长按左键框选 · 单击图标直接截图",L"Hold to capture or click here to select"));
     wcsncpy_s(tray.szTip,tip.c_str(),_TRUNCATE);Shell_NotifyIconW(NIM_MODIFY,&tray);
 }
 #include "relay.h"
@@ -71,7 +72,7 @@ void soundChange(bool set){
     SetWindowTextW(audioButton,sound?tr(L"有声",L"Audio on"):tr(L"无声",L"Muted"));
 }
 void clearGuide(){
-    armed=false;gesture.pending=false;dirty=false;
+    hold.phase=HoldObserver::blocked;armed=false;gesture.pending=false;dirty=false;
     KillTimer(win,1);KillTimer(win,9);
     if(selector&&GetCapture()==selector)ReleaseCapture();
     if(selector)ShowWindow(selector,SW_HIDE);ShowWindow(guide,SW_HIDE);
@@ -153,7 +154,8 @@ void cancelSelection(){
     clearGuide();frozen.reset();
 }
 void armSelection(){
-    if(state!=idle||paused||armed||!selector)return;
+    if(hold.phase==HoldObserver::active)cancelSelection();
+    if(state!=idle||armed||!selector)return;
     int x=GetSystemMetrics(SM_XVIRTUALSCREEN),y=GetSystemMetrics(SM_YVIRTUALSCREEN);
     int w=GetSystemMetrics(SM_CXVIRTUALSCREEN),h=GetSystemMetrics(SM_CYVIRTUALSCREEN);
     if(w<=0||h<=0||!SetTimer(win,9,15000,nullptr))return;
@@ -167,7 +169,7 @@ void armSelection(){
     POINT p{};GetCursorPos(&p);
     MONITORINFO mi{sizeof(mi)};
     if(GetMonitorInfoW(MonitorFromPoint(p,MONITOR_DEFAULTTONEAREST),&mi))screen=mi.rcMonitor;
-    message(tr(L"长按后拖动 · 右键或 Esc 取消",L"Hold and drag · Esc cancels"),1700);
+    message(tr(L"拖动截图 · 按住 1.2 秒录屏 · Esc 取消",L"Drag to capture · Hold 1.2 s for video"),1700);
 }
 void rememberWindow(){
     if(!lockWindow)return;
@@ -176,6 +178,15 @@ void rememberWindow(){
     if(hit&&GetWindowThreadProcessId(hit,&pid)&&pid!=GetCurrentProcessId()&&GetWindowRect(hit,&bounds))
         target={hit,pid,bounds,{}};
 }
+void finishSelection(Gesture::Result result){
+    bool valid=(result==Gesture::photo||result==Gesture::video)&&area.right-area.left>=6&&area.bottom-area.top>=6;
+    clearGuide();
+    if(!valid){frozen.reset();return;}
+    state=snap;
+    if(result==Gesture::video)rememberWindow();
+    if(!PostMessageW(win,Take,result==Gesture::video?2:1,0)){state=idle;frozen.reset();}
+}
+#include "observe.h"
 LRESULT selectInput(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==WM_SETCURSOR){SetCursor(LoadCursorW(nullptr,IDC_CROSS));return TRUE;}
     if(m==WM_ERASEBKGND){RECT r;GetClientRect(h,&r);FillRect((HDC)w,&r,(HBRUSH)GetStockObject(BLACK_BRUSH));return 1;}
@@ -201,14 +212,8 @@ LRESULT selectInput(HWND h,UINT m,WPARAM w,LPARAM l){
     pos=p;bool up=m==WM_LBUTTONUP;
     auto result=gesture.move(p.x,p.y,GetMessageTime(),up);
     constrainSelection();
-    if(up){
-        bool valid=(result==Gesture::photo||result==Gesture::video)&&area.right-area.left>=6&&area.bottom-area.top>=6;
-        clearGuide();
-        if(!valid){frozen.reset();return 0;}
-        state=snap;
-        if(result==Gesture::video)rememberWindow();
-        if(!PostMessageW(win,Take,result==Gesture::video?2:1,0)){state=idle;frozen.reset();}
-    }else if(result!=Gesture::held)queueGuide();
+    if(up)finishSelection(result);
+    else if(result!=Gesture::held)queueGuide();
     return 0;
 }
 void popup(){
@@ -221,7 +226,7 @@ void popup(){
     if(state==idle){
         item(PAUSE,paused?tr(L"恢复手势",L"Resume"):tr(L"暂停手势",L"Pause"));
     }else if(state==wait3||state==recording||state==starting)item(STOP,state==wait3?tr(L"取消录屏",L"Cancel"):tr(L"停止并保存",L"Stop and save"));
-    if(state==idle&&!paused)item(CaptureOnce,tr(L"截图或录屏",L"Capture or record"));
+    if(state==idle)item(CaptureOnce,tr(L"截图或录屏",L"Capture or record"));
     Relay::menu(m);item(820,tr(L"本机截图文件夹",L"Local screenshots"));item(821,tr(L"检查更新…",L"Check for updates…"));item(FOLDER,tr(L"打开录屏文件夹",L"Open recordings"));AppendMenuW(m,MF_SEPARATOR,0,nullptr);item(QUIT,tr(L"退出",L"Quit"));
     POINT p;GetCursorPos(&p);SetForegroundWindow(win);menuOpen=true;
     int cmd=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,win,nullptr);
@@ -325,22 +330,23 @@ void init(){
     tray.cbSize=sizeof(tray);tray.uID=TRAY;tray.hWnd=win;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.hIcon=icon;tray.uCallbackMessage=Notify;
     wcscpy_s(tray.szTip,title);
     Shell_NotifyIconW(NIM_ADD,&tray);
+    if(!SetTimer(win,Observe,16,nullptr))paused=true;
     update();
 }
 LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==versionQuery)return buildNumber;
     if(taskbar&&m==taskbar){
-        Shell_NotifyIconW(NIM_ADD,&tray);if(armed)cancelSelection();return 0;
+        Shell_NotifyIconW(NIM_ADD,&tray);cancelSelection();return 0;
     }
     switch(m){
     case WM_POWERBROADCAST:
         if(w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND){
-            if(gesture.pending){clearGuide();frozen.reset();}
+            cancelSelection();
             if(armed)cancelSelection();
         }
         return TRUE;
     case WM_DISPLAYCHANGE:
-        if(gesture.pending){clearGuide();frozen.reset();}
+        cancelSelection();
         if(armed)cancelSelection();
         return 0;
     case WM_ERASEBKGND:return 1;
@@ -371,7 +377,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_HOTKEY:if(w==Relay::send)Relay::fromClipboard();return 0;
     case WM_CLOSE:ShowWindow(win,SW_HIDE);return 0;
     case Notify: if(l==NIN_BALLOONUSERCLICK){Relay::reveal();return 0;}
-        if(l==WM_RBUTTONUP)popup();else if(l==WM_LBUTTONUP){if(paused||state!=idle)show();else armSelection();}
+        if(l==WM_RBUTTONUP)popup();else if(l==WM_LBUTTONUP){if(state!=idle)show();else armSelection();}
         return 0;
     case WM_COMMAND: if(Relay::command(LOWORD(w)))return 0;
         if(HIWORD(w)==BN_CLICKED&&LOWORD(w)>=DelayStart&&LOWORD(w)<DelayStart+4&&state==idle){
@@ -412,8 +418,9 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         case FOLDER:{auto dir=folder();if(!dir.empty())ShellExecuteW(win,L"open",dir.c_str(),nullptr,nullptr,SW_SHOWNORMAL);else MessageBoxW(win,tr(L"无法打开视频文件夹。",L"Cannot open the Videos folder."),title,MB_ICONWARNING);break;}
         case STOP:stop();break;
         }return 0;
-    case WM_TIMER: if(w==33){if(!armed&&state!=snap)Relay::schedule();return 0;}
-        if(w==9){if(armed)cancelSelection();return 0;}
+    case WM_TIMER: if(w==Observe){observeHold();return 0;}
+        if(w==33){if(!armed&&!gesture.pending&&state!=snap)Relay::schedule();return 0;}
+        if(w==9){if(armed||gesture.pending)cancelSelection();return 0;}
         if(w==1&&gesture.pending){
             auto old=gesture.mode;
             if(gesture.tick(GetTickCount())!=old||(!freezeAttempted&&gesture.mode==Gesture::photo))
@@ -455,7 +462,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         if(movie.completed)message(tr(L"录屏已保存 · 点击定位视频",L"Saved · Show video in Explorer"),5600,movie.file);
         if(closing)DestroyWindow(win);return 0;
     }
-    case WM_DESTROY: Relay::stop();if(Relay::copier.joinable())Relay::copier.join();
+    case WM_DESTROY: KillTimer(win,Observe);Relay::stop();if(Relay::copier.joinable())Relay::copier.join();
         if(armed)cancelSelection();
         Shell_NotifyIconW(NIM_DELETE,&tray);
         PostQuitMessage(0);return 0;

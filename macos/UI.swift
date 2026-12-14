@@ -114,7 +114,7 @@ struct SettingsView: View {
                     Button(model.stopLabel,action:model.stopMovie).tint(.red).disabled(!model.canStop)
                 } else if !ready {
                     if model.page == 2 { EmptyView() }
-                    else { Button(tr("去授权","Set up")) { model.page = 2 }.buttonStyle(.borderedProminent).tint(.blue) }
+                    else { Button(tr("开启长按","Enable hold")) { model.page = 2 }.buttonStyle(.borderedProminent).tint(.blue) }
                 } else if !model.running && !model.paused {
                     Button(tr("重启应用","Relaunch"),action:model.restart)
                 } else {
@@ -139,7 +139,11 @@ struct SettingsView: View {
                     .fontWeight(.medium).foregroundStyle(.blue)
                 Spacer()
                 if model.page == 0 {
-                    Button(tr("退出","Quit"),action:model.quit).frame(width:80,height:32)
+                    if !model.active {
+                        Button(tr("截图","Capture"),action:model.selectShot)
+                            .fontWeight(.semibold).foregroundStyle(.blue).frame(width:64,height:32)
+                    }
+                    Button(tr("退出","Quit"),action:model.quit).frame(width:57,height:32)
                         .background(Color(nsColor:.controlBackgroundColor),in:Capsule())
                 }
                 Button {

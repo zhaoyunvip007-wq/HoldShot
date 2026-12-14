@@ -178,19 +178,22 @@ final class Pointer {
                 let data = try await Task.detached(priority:.userInitiated) {
                     try cropPNG(image,size:size,region:region)
                 }.value
-                let pb = NSPasteboard.general
-                pb.clearContents()
-                let copied = pb.setData(data,forType:.png)
-                do {
-                    let url = try ShotFile.save(data)
-                    let title = copied ? tr("已复制并保存","Copied & saved") : tr("已保存，复制失败","Saved, copy failed")
-                    self.overlay.message(title + "  ·  " + url.lastPathComponent,on:screen,duration:3.5,file:url)
-                } catch {
-                    self.overlay.message(copied ? tr("已复制，图片保存失败","Copied, but could not save PNG") : tr("图片复制和保存失败","Could not copy or save PNG"),on:screen,duration:4)
-                }
+                self.finishShot(data,screen)
             } catch {
                 self.overlay.message(tr("截图失败，请检查录屏权限并重新打开 HoldShot","Check screen access and reopen HoldShot"),on:screen,duration:3.5)
             }
+        }
+    }
+    func finishShot(_ data:Data,_ screen:NSScreen) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let copied = pb.setData(data,forType:.png)
+        do {
+            let url = try ShotFile.save(data)
+            let title = copied ? tr("已复制并保存","Copied & saved") : tr("已保存，复制失败","Saved, copy failed")
+            self.overlay.message(title + "  ·  " + url.lastPathComponent,on:screen,duration:3.5,file:url)
+        } catch {
+            self.overlay.message(copied ? tr("已复制，图片保存失败","Copied, but could not save PNG") : tr("图片复制和保存失败","Could not copy or save PNG"),on:screen,duration:4)
         }
     }
 }

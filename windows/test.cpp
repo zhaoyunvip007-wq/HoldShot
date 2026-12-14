@@ -3,6 +3,32 @@
 #include <cstdio>
 int main(){
     for(int i=0;i<8;i++)assert(canStart(i&1,i&2,i&4)==(i==1));
+    HoldObserver h;
+    auto sample=[&](bool down,int x,unsigned time,bool allowed=true){
+        return h.sample(down,allowed,x,10,time,400,4);
+    };
+    using H=HoldObserver;
+    assert(sample(true,0,20)==H::none);
+    assert(sample(false,0,40)==H::none);
+    assert(sample(true,0,50)==H::pressed);
+    assert(sample(false,0,70)==H::none);
+    assert(sample(true,0,80)==H::pressed);
+    assert(sample(true,10,120)==H::none);
+    assert(sample(true,10,1610)==H::none);
+    assert(sample(false,10,1620)==H::none);
+    assert(sample(true,10,1630)==H::pressed);
+    assert(sample(true,12,2029)==H::none);
+    assert(sample(true,12,2030)==H::activate);
+    assert(sample(true,20,2070)==H::move);
+    assert(sample(false,20,2100)==H::finish);
+    assert(sample(true,0,2110)==H::pressed);
+    assert(sample(true,0,2510)==H::activate);
+    assert(sample(true,0,2530,false)==H::abort);
+    assert(sample(true,0,3120)==H::none);
+    assert(sample(false,0,3260)==H::none);
+    assert(sample(true,0,3270,false)==H::none);
+    assert(sample(true,0,3800)==H::none);
+    puts("passive hold, normal clicks, jitter, drag, modifiers and cancel passed");
     Gesture g;
     for(int d:{300,400,500,700}){
         auto press=[&](){g.start(-500,80,100,d,5);};

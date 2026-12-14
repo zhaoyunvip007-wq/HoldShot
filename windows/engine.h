@@ -57,6 +57,35 @@ struct Gesture {
 // Treat small finger shifts as jitter until the crosshair appears.
 inline int holdSlop(int dpi){return std::clamp((10*dpi+48)/96,8,30);}
 
+// Observe a complete, stationary press before offering a direct selection.
+// Once rejected, even a long pause in a drag cannot re-arm it.
+struct HoldObserver {
+    enum Phase { blocked, ready, waiting, active } phase=blocked;
+    int x=0,y=0;
+    uint32_t began=0;
+    enum Event { none, pressed, activate, move, finish, abort };
+    Event sample(bool down,bool allowed,int a,int b,uint32_t now,int wait,int slop){
+        if(!allowed){
+            bool was=phase==active;
+            phase=down?blocked:ready;
+            return was?abort:none;
+        }
+        if(!down){
+            bool was=phase==active;
+            phase=ready;
+            return was?finish:none;
+        }
+        if(phase==blocked)return none;
+        if(phase==active)return move;
+        if(phase==ready){
+            x=a;y=b;began=now;phase=waiting;
+            return pressed;
+        }
+        if(max(std::abs(a-x),std::abs(b-y))>=slop){phase=blocked;return none;}
+        if(uint32_t(now-began)<uint32_t(wait))return none;
+        phase=active;return activate;
+    }
+};
 inline int even(int dim,double factor){return max(2,int(dim*factor/2)*2);}
 inline void nv12(const uint8_t* src,uint8_t* dst,int w,int h) {
     auto uv=dst+w*h;

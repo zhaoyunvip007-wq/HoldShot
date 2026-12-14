@@ -37,6 +37,31 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     var stopLabel:String { recorder.menuTitle }
     var canStop:Bool { phase == .countdown || phase == .capturing || phase == .preparing }
     @objc func stopMovie() { recorder.stop() }
+    private var selecting = false
+    @objc func selectShot() {
+        guard !active, !selecting, let display = NSScreen.main else { return }
+        guard CGPreflightScreenCaptureAccess() else { permission(false); return }
+        selecting = true
+        pointer.stop()
+        hide()
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        let capture = Process()
+        capture.executableURL = URL(fileURLWithPath:"/usr/sbin/screencapture")
+        capture.arguments = ["-i","-s","-x","-t","png",file.path]
+        capture.terminationHandler = { [weak self] job in
+            DispatchQueue.main.async {
+                defer { try? FileManager.default.removeItem(at:file) }
+                guard let self else { return }
+                self.selecting = false
+                self.refresh()
+                if job.terminationStatus == 0, let data = try? Data(contentsOf:file), !data.isEmpty {
+                    self.pointer.finishShot(data,display)
+                }
+            }
+        }
+        do { try capture.run() }
+        catch { selecting = false; refresh(); show(); NSSound.beep() }
+    }
     @objc func openShots() {
         try? FileManager.default.createDirectory(at:ShotFile.folder,withIntermediateDirectories:true)
         NSWorkspace.shared.open(ShotFile.folder)
@@ -138,7 +163,8 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         refresh()
         if !CommandLine.arguments.contains("--login") { show() }
         Timer.scheduledTimer(withTimeInterval:1.5,repeats:true) { [weak self] _ in
-            guard let self, self.window.isVisible, !self.running, !self.paused else { return }
+            guard let self, !self.paused, !self.selecting, !self.active, !self.pointer.running,
+                  self.window.isVisible || (self.access && self.screen) else { return }
             self.refresh()
         }
     }
@@ -159,7 +185,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         let sc = CGPreflightScreenCaptureAccess()
         if ax != access { access = ax }
         if sc != screen { screen = sc }
-        if access && screen && !paused {
+        if access && screen && !paused && !selecting {
             pointer.start()
         } else if pointer.running {
             pointer.stop()
@@ -189,6 +215,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         }
         add("HoldShot  ·  " + state,nil)
         if active { add(stopLabel,canStop ? #selector(stopMovie) : nil) }
+        if !active && !selecting { add(tr("截图…","Capture…"),#selector(selectShot)) }
         add(tr("手势与权限…","Settings…"),#selector(show))
         add(english ? "简体中文" : "English",active ? nil : #selector(language))
         add(tr("同时录制系统声音和麦克风","System audio and microphone"), canChangeAudio ? #selector(toggleSound) : nil)
@@ -241,6 +268,8 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             requestedAX = true
             let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
             _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
+            refresh()
+            return
         } else if !isAX && !requestedScreen {
             requestedScreen = true
             Task { @MainActor in
