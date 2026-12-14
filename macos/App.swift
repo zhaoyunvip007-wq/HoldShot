@@ -12,7 +12,8 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         didSet { pointer.lockWindow = lockWindow; UserDefaults.standard.set(lockWindow,forKey:"lockWindow") }
     }
     @Published var page = 0
-    @Published var access = false
+    @Published var checkingScreen = false
+    private var screenAccess = ScreenAccess()
     @Published var screen = false
     @Published var running = false
     @Published var paused = UserDefaults.standard.bool(forKey:"paused") {
@@ -40,7 +41,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     private var selecting = false
     @objc func selectShot() {
         guard !active, !selecting, let display = NSScreen.main else { return }
-        guard CGPreflightScreenCaptureAccess() else { permission(false); return }
+        guard screen else { checkScreen(thenCapture:true); return }
         selecting = true
         pointer.stop()
         hide()
@@ -113,8 +114,6 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     private let pointer = Pointer()
     private var item: NSStatusItem!
     private var window: NSWindow!
-    private var requestedAX = false
-    private var requestedScreen = false
     var state: String {
         switch phase {
         case .countdown: return tr("倒计时","Countdown")
@@ -124,7 +123,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         case .idle: break
         }
         if paused { return tr("已暂停","Paused") }
-        if !access || !screen { return tr("等待授权","Permissions") }
+        if !screen { return tr("请检测录屏","Check screen access") }
         return running ? tr("已开启","Enabled") : tr("请重新打开","Reopen")
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -147,6 +146,11 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             }
         }
         pointer.delay = delay
+        let workspace = NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(self,selector:#selector(reconnectMouse),name:event,object:nil)
+        }
+        NotificationCenter.default.addObserver(self,selector:#selector(reconnectMouse),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         pointer.browsersOnly = !everywhere
         let content = NSHostingController(rootView:SettingsView(model:self))
         content.sizingOptions = []
@@ -164,7 +168,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         if !CommandLine.arguments.contains("--login") { show() }
         Timer.scheduledTimer(withTimeInterval:1.5,repeats:true) { [weak self] _ in
             guard let self, !self.paused, !self.selecting, !self.active, !self.pointer.running,
-                  self.window.isVisible || (self.access && self.screen) else { return }
+                  self.window.isVisible || self.screen else { return }
             self.refresh()
         }
     }
@@ -181,11 +185,10 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     }
     func applicationWillTerminate(_ notification: Notification) { bridge.stop(); pointer.stop() }
     func refresh() {
-        let ax = AXIsProcessTrusted()
-        let sc = CGPreflightScreenCaptureAccess()
-        if ax != access { access = ax }
+        let preflight = CGPreflightScreenCaptureAccess()
+        let sc = screenAccess.refresh(preflight)
         if sc != screen { screen = sc }
-        if access && screen && !paused && !selecting {
+        if screen && !paused && !selecting {
             pointer.start()
         } else if pointer.running {
             pointer.stop()
@@ -222,7 +225,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         menu.items.last?.state = sound ? .on : .off
         add(tr("打开截图文件夹","Open screenshots"),#selector(openShots))
         add(tr("打开录屏文件夹","Open recordings"),#selector(openFolder))
-        if access && screen && !active {
+        if screen && !active {
             add(paused ? tr("恢复手势","Resume") : tr("暂停手势","Pause"),#selector(toggle))
             if running { add(tr("打开试用网页","Practice"),#selector(practice)) }
         }
@@ -263,28 +266,40 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             if NSWorkspace.shared.open(url) { window.orderOut(nil) }
         }
     }
-    func permission(_ isAX:Bool) {
-        if isAX && !requestedAX {
-            requestedAX = true
-            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            _ = AXIsProcessTrustedWithOptions([key:true] as CFDictionary)
-            refresh()
-            return
-        } else if !isAX && !requestedScreen {
-            requestedScreen = true
-            Task { @MainActor in
-                _ = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true)
-                self.refresh()
-                if !self.screen {
-                    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-                }
-            }
-            return
-        }
+    @objc private func reconnectMouse(_ note:Notification) {
+        guard window != nil else { return }
+        pointer.stop()
         refresh()
-        if isAX ? !access : !screen {
-            let pane = isAX ? "Privacy_Accessibility" : "Privacy_ScreenCapture"
-            NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?"+pane)!)
+    }
+    func revealApplication() {
+        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+    }
+    func checkScreen(thenCapture:Bool = false) {
+        guard !checkingScreen, !active, !selecting else { return }
+        checkingScreen = true
+        Task { @MainActor in
+            defer { self.checkingScreen = false }
+            // Only on an explicit user action. No screenshots are saved by this check.
+            let content = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true)
+            _ = self.screenAccess.refresh(CGPreflightScreenCaptureAccess(),displaysAvailable:content?.displays.isEmpty == false)
+            self.refresh()
+            if self.screen {
+                if thenCapture { self.selectShot() }
+                return
+            }
+            self.show()
+            self.page = 2
+            let alert = NSAlert()
+            alert.messageText = tr("当前 HoldShot 无法访问屏幕","Screen access is unavailable")
+            alert.informativeText = tr("请在「录屏与系统录音」中核对下方这个应用。已开启但仍然失败时，退出同名的其他版本，重新添加当前应用并重新打开。","Check this copy under Screen & System Audio Recording. Quit duplicate copies and re-add this app if needed, then reopen it.") + "\n" + Bundle.main.bundlePath
+            alert.addButton(withTitle:tr("系统设置","Settings"))
+            alert.addButton(withTitle:tr("定位应用","Show app"))
+            alert.addButton(withTitle:tr("取消","Cancel"))
+            alert.beginSheetModal(for:self.window) { response in
+                if response == .alertFirstButtonReturn {
+                    NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+                } else if response == .alertSecondButtonReturn { self.revealApplication() }
+            }
         }
     }
     func restart() {

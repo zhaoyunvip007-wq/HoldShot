@@ -2,6 +2,16 @@ import Foundation
 import CoreGraphics
 @main struct Tests {
     static func main() {
+        var access = ScreenAccess()
+        precondition(!access.refresh(false))
+        precondition(access.refresh(true))
+        precondition(!access.refresh(false))
+        precondition(access.refresh(false,displaysAvailable:true))
+        precondition(access.refresh(false))
+        precondition(!access.refresh(false,displaysAvailable:false))
+        precondition(access.refresh(true,displaysAvailable:true))
+        precondition(!access.refresh(false))
+        print("Screen access checks passed")
         var g = HoldGesture()
         let start = CGPoint(x:100,y:100)
         func press() { precondition(g.begin(at:start,in:CGRect(x:0,y:0,width:1200,height:800),now:0,delay:0.4) == .withhold) }

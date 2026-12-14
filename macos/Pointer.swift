@@ -1,19 +1,12 @@
 import AppKit
 
-private func handlePointer(_ proxy:CGEventTapProxy, _ type:CGEventType, _ event:CGEvent, _ context:UnsafeMutableRawPointer?) -> Unmanaged<CGEvent>? {
-    guard let context else { return .passUnretained(event) }
-    let pointer = Unmanaged<Pointer>.fromOpaque(context).takeUnretainedValue()
-    return pointer.receive(proxy,type,event) ? .passUnretained(event) : nil
-}
-
 final class Pointer {
     var recorder: Recorder!
     var delay = 0.4
     var browsersOnly = true
-    private var tap: CFMachPort?
-    private var source: CFRunLoopSource?
+    private var mouseObserver:Any?
     private var gesture = HoldGesture()
-    private var held: CGEvent?
+    private var releaseGuard:Timer?
     private var monitor: NSScreen?
     private var timer: DispatchWorkItem?
     private var movieTimer: DispatchWorkItem?
@@ -28,6 +21,15 @@ final class Pointer {
     // No reading the screen for ordinary presses. The first green crosshair
     // appears only after its backing frame has been captured.
     private func drawGuide(on screen:NSScreen) {
+        if releaseGuard == nil {
+            // A change of active desktop can hide mouse-up from a global monitor.
+            var missed = 0
+            releaseGuard = Timer.scheduledTimer(withTimeInterval:0.2,repeats:true) { [weak self] t in
+                guard let self else { t.invalidate(); return }
+                missed = (NSEvent.pressedMouseButtons & 1) == 0 ? missed + 1 : 0
+                if missed >= 2 { self.reset() }
+            }
+        }
         if lockWindow && !targetResolved {
             targetResolved = true
             target = WindowTarget.at(gesture.start)
@@ -57,26 +59,20 @@ final class Pointer {
         }
     }
     private let overlay = Overlays()
-    var running:Bool { if let tap { return CGEvent.tapIsEnabled(tap:tap) }; return false }
+    var running:Bool { mouseObserver != nil }
 
+    // Global AppKit monitors see mouse events delivered to other apps.
+    // They cannot swallow clicks, and we do not request keyboard events.
     func start() {
-        if running { return }
-        stop()
-        let types:[CGEventType] = [.leftMouseDown,.leftMouseDragged,.leftMouseUp]
-        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
-        guard let port = CGEvent.tapCreate(tap:.cgSessionEventTap,place:.tailAppendEventTap,options:.defaultTap,
-                  eventsOfInterest:mask,callback:handlePointer,userInfo:Unmanaged.passUnretained(self).toOpaque()) else { return }
-        tap = port
-        source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault,port,0)
-        CFRunLoopAddSource(CFRunLoopGetMain(),source,.commonModes)
-        CGEvent.tapEnable(tap:port,enable:true)
+        guard mouseObserver == nil else { return }
+        mouseObserver = NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.leftMouseDragged,.leftMouseUp]) { [weak self] event in
+            self?.receive(event)
+        }
     }
     func stop() {
+        if let token = mouseObserver { NSEvent.removeMonitor(token) }
+        mouseObserver = nil
         reset()
-        if let tap { CGEvent.tapEnable(tap:tap,enable:false); CFMachPortInvalidate(tap) }
-        if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(),source,.commonModes) }
-        tap = nil
-        source = nil
     }
     private func reset() {
         target = nil
@@ -90,7 +86,8 @@ final class Pointer {
         timer = nil
         movieTimer?.cancel()
         movieTimer = nil
-        held = nil
+        releaseGuard?.invalidate()
+        releaseGuard = nil
         monitor = nil
         overlay.hide()
     }
@@ -98,7 +95,7 @@ final class Pointer {
         func schedule(_ seconds: Double) -> DispatchWorkItem {
             let w = DispatchWorkItem { [weak self] in
                 guard let self, let screen = self.monitor, !self.gesture.locked else { return }
-                guard CGEventSource.buttonState(.hidSystemState,button:.left) || CGEventSource.buttonState(.combinedSessionState,button:.left) else { self.reset(); return }
+                guard (NSEvent.pressedMouseButtons & 1) != 0 else { self.reset(); return }
                 if self.gesture.tick(DispatchTime.now().uptimeNanoseconds) == .show {
                     self.drawGuide(on:screen)
                 }
@@ -109,41 +106,31 @@ final class Pointer {
         timer = schedule(delay)
         movieTimer = schedule(HoldGesture.movieDelay)
     }
-    func receive(_ proxy:CGEventTapProxy,_ type:CGEventType,_ event:CGEvent) -> Bool {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            reset()
-            if let tap { CGEvent.tapEnable(tap:tap,enable:true) }
-            return true
-        }
-        if type == .leftMouseDown {
+    private func receive(_ event:NSEvent) {
+        guard running else { return }
+        let location = NSEvent.mouseLocation
+        let point = event.cgEvent?.location ?? CGPoint(x:location.x,y:(NSScreen.screens.first?.frame.maxY ?? 0)-location.y)
+        if event.type == .leftMouseDown {
             reset()
             guard !busy, !recorder.active,
-                  !NSApp.windows.contains(where:{ $0.isVisible && $0.level == .screenSaver && !$0.ignoresMouseEvents && $0.frame.contains(NSEvent.mouseLocation) }),
-                  event.flags.intersection([.maskCommand,.maskControl,.maskAlternate,.maskShift]).isEmpty,
-                  event.getIntegerValueField(.mouseEventClickState) == 1,
+                  event.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty,
+                  event.clickCount == 1,
                   let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(),
                   let bundle = app.bundleIdentifier,
                   !["com.apple.systempreferences","com.apple.SecurityAgent","com.apple.loginwindow"].contains(bundle),
                   !browsersOnly || browser(bundle),
-                  let screen = NSScreen.screens.first(where: { $0.quartz.contains(event.location) }),
-                  screen.inWorkArea(event.location),
-                  let down = event.copy() else { return true }
+                  let screen = NSScreen.screens.first(where:{ $0.quartz.contains(point) }),
+                  screen.inWorkArea(point) else { return }
             monitor = screen
-            held = down
-            _ = gesture.begin(at:event.location,in:screen.quartz,now:DispatchTime.now().uptimeNanoseconds,delay:delay)
+            _ = gesture.begin(at:point,in:screen.quartz,now:DispatchTime.now().uptimeNanoseconds,delay:delay)
             scheduleGuide()
-            return false
+            return
         }
-        guard let screen = monitor, let down = held else { return true }
-        let action = gesture.move(to:event.location,now:DispatchTime.now().uptimeNanoseconds,releasing:type == .leftMouseUp)
+        guard let screen = monitor else { return }
+        let action = gesture.move(to:point,now:DispatchTime.now().uptimeNanoseconds,releasing:event.type == .leftMouseUp)
         switch action {
-        case .pass: return true
-        case .withhold: break
-        case .replay:
-            // Reinsert the original press immediately before this drag or release.
-            down.tapPostEvent(proxy)
-            reset()
-            return true
+        case .pass, .withhold: break
+        case .replay: reset()
         case .show, .update: drawGuide(on:screen)
         case .cancel: reset()
         case .record(let rect):
@@ -153,7 +140,7 @@ final class Pointer {
             reset()
             guard !lockWindow || source != nil else {
                 overlay.message(tr("未找到窗口，请在窗口内开始或切换到屏幕区域","Start inside a window or select Screen mode"),on:screen)
-                return false
+                return
             }
             recorder.begin(region,on:screen,target:source)
         case .capture(let rect):
@@ -166,7 +153,6 @@ final class Pointer {
             if let frame { copyImage(region,screen,frame) }
             else { overlay.message(tr("等绿色十字出现后再拖动","Wait for the green crosshair"),on:screen) }
         }
-        return false
     }
     private func copyImage(_ region:CGRect,_ screen:NSScreen,_ frame:Task<CGImage,Error>) {
         busy = true

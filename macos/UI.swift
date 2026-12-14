@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var model: Controller
-    private var ready: Bool { model.access && model.screen }
+    private var ready: Bool { model.screen }
     private func card<Content:View>(@ViewBuilder _ content: () -> Content) -> some View {
         VStack(spacing:0,content:content)
             .background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:15))
@@ -46,27 +46,24 @@ struct SettingsView: View {
                 }
                 rule
                 row("folder.fill",.blue,tr("文件","Files")) {
-                    Button(tr("截图","Images"),action:model.openShots)
+                    Button(tr("图片","Images"),action:model.openShots)
                     Button(tr("录屏","Movies"),action:model.openFolder)
                     Button(tr("收件箱","Inbox")) { bridge.openReceived() }
                 }
             }
         }
     }
-    private func permissionRow(_ ax:Bool) -> some View {
-        row(ax ? "accessibility" : "rectangle.inset.filled.and.person.filled",.blue,
-            ax ? tr("辅助功能","Accessibility") : tr("录屏与系统录音","Screen & System Audio Recording")) {
-            if ax ? model.access : model.screen {
-                Image(systemName:"checkmark.circle.fill").foregroundStyle(.green)
-            } else { Button(tr("开启","Allow")) { model.permission(ax) }.disabled(model.active) }
-        }
-    }
     private var preferences: some View {
         VStack(spacing:10) {
             card {
-                permissionRow(true)
+                row("rectangle.inset.filled.and.person.filled",.blue,tr("录屏与系统录音","Screen Recording")) {
+                    if model.screen { Image(systemName:"checkmark.circle.fill").foregroundStyle(.green) }
+                    Button(tr("重新检测","Check again")) { model.checkScreen() }.disabled(model.checkingScreen || model.active)
+                }
                 rule
-                permissionRow(false)
+                row("app",.blue,"HoldShot " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")) {
+                    Button(tr("定位当前应用","Show in Finder"),action:model.revealApplication)
+                }
             }
             card {
                 row("macwindow",.indigo,tr("手势范围","Use in")) {
@@ -94,7 +91,7 @@ struct SettingsView: View {
         return card {
             hint(tr("选字","Select"),tr("按下后直接拖动。","Drag immediately."))
             Divider()
-            hint(tr("截图","Screenshot"),tr("按住 \(d) 秒，出现绿色十字后拖动。","Hold \(d) s, then drag on green."))
+            hint(tr("截图","Screenshot"),tr("空白处按住 \(d) 秒，见绿色十字后拖动。","Hold \(d) s, then drag on green."))
             Divider()
             hint(tr("录屏","Record"),tr("按住 1.2 秒，出现红色十字后拖动。","Hold 1.2 s, then drag on red."))
             Divider()
@@ -114,7 +111,7 @@ struct SettingsView: View {
                     Button(model.stopLabel,action:model.stopMovie).tint(.red).disabled(!model.canStop)
                 } else if !ready {
                     if model.page == 2 { EmptyView() }
-                    else { Button(tr("开启长按","Enable hold")) { model.page = 2 }.buttonStyle(.borderedProminent).tint(.blue) }
+                    else { Button(tr("检测录屏","Check screen access")) { model.checkScreen() }.buttonStyle(.borderedProminent).tint(.blue).disabled(model.checkingScreen) }
                 } else if !model.running && !model.paused {
                     Button(tr("重启应用","Relaunch"),action:model.restart)
                 } else {

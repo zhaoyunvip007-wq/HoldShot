@@ -71,3 +71,16 @@ func browser(_ id: String) -> Bool {
         "com.openai.atlas", "com.browsercompany.dia", "com.kagi.kagimacOS".lowercased(),
         "com.pushplaylabs.sidekick", "com.tencent.qqbrowser"].contains { id == $0 || id.hasPrefix($0 + ".") }
 }
+
+// ScreenCaptureKit can confirm an available display on an explicit recheck.
+// Discard the cached result on a later transition to denied.
+struct ScreenAccess {
+    private var preflight = false
+    private var verified = false
+    mutating func refresh(_ current:Bool, displaysAvailable:Bool? = nil) -> Bool {
+        if preflight && !current { verified = false }
+        if let displaysAvailable { verified = displaysAvailable }
+        preflight = current
+        return preflight || verified
+    }
+}
