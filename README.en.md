@@ -39,10 +39,10 @@ Wait for saving to finish before opening the MP4. On Mac, HoldShot writes tempor
 
 **macOS 15 or later, Apple silicon and Intel** — Unzip and move HoldShot.app to Applications. Click Set up and grant Accessibility and Screen & System Audio Recording under Privacy & Security. Relaunch when prompted. If a new build appears enabled but cannot capture, remove just its stale permission entry, add the installed app again and relaunch. Open settings from the viewfinder in the menu bar. Recordings go to `~/Movies/HoldShot`.
 
-**Windows 11 x64, Intel and AMD** — Quit any older version in the tray. Extract the entire archive locally and run HoldShot.exe. Click the tray icon to reopen settings. Recordings go to HoldShot in your Videos folder. Windows media components are required. The x64 build was cross-compiled and logic-tested. It has not yet been tested on a Windows PC.
+**Windows 11 x64, Intel and AMD** — Quit any older version in the tray. Extract the entire archive locally and run HoldShot.exe. Click the tray icon to reopen settings. Recordings go to HoldShot in your Videos folder. Windows media components are required. Automated tests include a Windows list control. Desktop and Explorer gestures still need manual verification.
 
 Try the included Practice.html offline. The Mac build uses an ad hoc signature and is not notarized. The Windows executable is unsigned. The OS may warn or block launch. Verify the source and [release checksums](https://github.com/zhaoyunvip007-wq/HoldShot/releases/latest) or [build locally](BUILD.md).
 
-HoldShot processes mouse gestures while enabled. It writes images to the system clipboard and saves PNGs and videos to disk, with no telemetry or uploads. Your own clipboard or file sync settings still apply.
+HoldShot processes mouse gestures while enabled. It writes images to the system clipboard and saves PNGs and videos to disk, without telemetry. Sending writes a copy to the shared folder. Enabling auto-send transfers each new screenshot. Your own clipboard or file sync settings still apply.
 
 [MIT License](LICENSE)
