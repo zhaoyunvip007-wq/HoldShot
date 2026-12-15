@@ -18,7 +18,7 @@
 - 取景器按 20 Hz 节奏合并刷新，显示 12 倍放大图、HEX 色值和构图线。原地继续按到 1.2 秒切换到录屏。
 - 截图成功落盘后，右下角出现缩略卡。悬停保留，拖动图片可向支持文件拖放的软件提交 PNG。按钮支持发送、钉屏、离线 OCR、矩形标注、定位。Windows 右键关闭钉屏，标注时拖动矩形即另存副本。Mac 可撤销、保存并复制标注副本。OCR 依赖系统识别语言，结果写入剪贴板。
 - 两端默认关闭 Wire 和自动发送。开启自动发送后，仅在对端在线时发送新截图。录屏在保存后可手动发送。视频按 32 KiB 分片，最大 32 GiB，接收完成后改名为 MP4。发送中断需重发。
-- 「收件箱」打开本机文件夹。Mac 在 ~/Exchange/HoldShot/Mac 收件箱，Windows 在 %LOCALAPPDATA%\\HoldShot\\Exchange\\HoldShot\\Windows 收件箱。图片默认只写剪贴板，可选择自动保存。录屏默认保存。手动检查更新会访问 GitHub。
+- 「收件箱」打开本机文件夹。Mac 在 ~/Exchange/HoldShot/Mac 收件箱，Windows 在 %LOCALAPPDATA%\\HoldShot\\Exchange\\HoldShot\\Windows 收件箱。Windows 收到图片后，可直接在支持图片的聊天框里按 Ctrl+V。若剪贴板被占用或已被其他内容替换，可右键托盘图标，点「重新复制收到的截图」。图片默认只写剪贴板，可选择自动保存。录屏默认保存。手动检查更新会访问 GitHub。
 - 回退时退出两端预览版，再启动原版本。旧版使用原有共享配置，两种传输协议不能混用。
 
 [主程序许可](LICENSE) · [历史传输组件](RELAY-LICENSE.txt) · [Mbed TLS 与 LZ4](WIRE-LICENSES.txt)

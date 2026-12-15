@@ -34,6 +34,11 @@ try{
   [IO.File]::WriteAllBytes("$PWD/work/transfer-test/incoming.mp4",[byte[]](1..100))
   Invoke-Checked './wire_test.exe' @()
   Invoke-Checked './relay_test.exe' @()
+  if ($env:GITHUB_ACTIONS -eq 'true') {
+    Invoke-Checked 'npm.cmd' @('install','--prefix','.','--ignore-scripts','--no-audit','--no-fund','--no-save','playwright-core@1.55.1')
+    Copy-Item ../windows/paste_test.cjs .
+    Invoke-Checked 'node.exe' @('paste_test.cjs')
+  }
   $imports=& objdump.exe -p package/HoldShot.exe
   if($LASTEXITCODE -or $imports -match '\b(SendInput|SetWindowsHookExW|mouse_event)\b'){throw 'Unexpected Windows input imports'}
 }finally{Pop-Location}

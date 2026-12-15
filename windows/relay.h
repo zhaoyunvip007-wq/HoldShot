@@ -18,7 +18,7 @@ constexpr wchar_t credential[]=L"HoldShot.Wire.v4";
 wstring summary=L"Wire 已关闭";
 Bytes lastImage;
 
-const int toggle=701,send=702,shots=703,movies=704,autoShot=705,autoSave=706,keep=707,setup=708;
+const int toggle=701,send=702,shots=703,movies=704,autoShot=705,autoSave=706,keep=707,setup=708,recopy=709;
 void note(const wchar_t* msg){
  NOTIFYICONDATAW n=tray;n.uFlags=NIF_INFO;n.dwInfoFlags=NIIF_INFO;
  wcscpy_s(n.szInfoTitle,L"HoldShot");wcsncpy_s(n.szInfo,msg,_TRUNCATE);Shell_NotifyIconW(NIM_MODIFY,&n);
@@ -77,7 +77,18 @@ bool capture(const fs::path& p){
   return true;
  }catch(...){return false;}
 }
-struct Clipboard{Clipboard(){if(!OpenClipboard(win))throw 1;}~Clipboard(){CloseClipboard();}};
+// A clipboard manager can briefly own the clipboard when a message arrives.
+struct Clipboard {
+ explicit Clipboard(HWND owner=win){
+  for(int pause:{0,4,8,16,32,48,64}){
+   if(pause)Sleep(pause);
+   if(OpenClipboard(owner))return;
+  }
+  throw 1;
+ }
+ Clipboard(const Clipboard&)=delete;
+ ~Clipboard(){CloseClipboard();}
+};
 void fromClipboard(){
  try{
   Clipboard lock;
@@ -105,26 +116,82 @@ BitmapHandle decodeImage(const Bytes& b){
   if(bmp.GetHBITMAP(Gdiplus::Color(255,255,255),&h)!=Gdiplus::Ok)throw 1;
   return BitmapHandle(h);
 }
-bool paste(const Bytes& b,bool image,BitmapHandle& bitmap){
- Clipboard lock;
- if(image){
-  if(!bitmap||!EmptyClipboard()||!SetClipboardData(CF_BITMAP,bitmap.get()))return false;
-  UINT fmt=RegisterClipboardFormatW(L"PNG");
-  HGLOBAL data=fmt?GlobalAlloc(GMEM_MOVEABLE,b.size()):nullptr;
-  if(data){
-   if(auto dst=GlobalLock(data)){
-    memcpy(dst,b.data(),b.size());GlobalUnlock(data);
-    if(!SetClipboardData(fmt,data))GlobalFree(data);
-   }else GlobalFree(data);
+struct GlobalBlock {
+ HGLOBAL value;
+ explicit GlobalBlock(size_t size):value(GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,size)){if(!value)throw 1;}
+ GlobalBlock(const GlobalBlock&)=delete;
+ ~GlobalBlock(){if(value)GlobalFree(value);}
+ BYTE* lock(){auto p=static_cast<BYTE*>(GlobalLock(value));if(!p)throw 1;return p;}
+ void unlock(){GlobalUnlock(value);}
+ bool offer(UINT type){
+  if(!type||!SetClipboardData(type,value))return false;
+  value=nullptr;return true;
+ }
+};
+
+// Windows image targets disagree about the preferred format. Offer a real
+// bottom-up, DWORD-aligned 24-bit DIB first, plus encoded PNG and HBITMAP.
+// The 24-bit path composites premultiplied BGRA over white (no alpha ambiguity).
+bool publishPicture(HWND owner,const Bytes& raw,const Bytes& encoded){
+ if(!owner||raw.size()<16||encoded.empty())return false;
+ uint32_t dims[2];memcpy(dims,raw.data(),8);
+ const unsigned w=ntohl(dims[0]),h=ntohl(dims[1]);
+ if(!w||!h||w>8192||h>8192||w*h>32000000||raw.size()!=16+4*w*h)return false;
+ const unsigned stride=(3*w+3)&~3u;
+ GlobalBlock dib(sizeof(BITMAPINFOHEADER)+stride*h),pngData(encoded.size());
+ auto header=reinterpret_cast<BITMAPINFOHEADER*>(dib.lock());
+ header->biSize=sizeof(*header);header->biWidth=w;header->biHeight=h;
+ header->biPlanes=1;header->biBitCount=24;header->biCompression=BI_RGB;
+ header->biSizeImage=stride*h;
+ for(unsigned y=0;y<h;y++){
+  auto dst=reinterpret_cast<BYTE*>(header+1)+(h-1-y)*stride;
+  auto src=raw.data()+16+y*w*4;
+  for(unsigned x=0;x<w;x++,src+=4,dst+=3){
+   int white=255-src[3];
+   for(int k=0;k<3;k++)dst[k]=BYTE(min(255,src[k]+white));
   }
-  bitmap.release();
- }else{
+ }
+ auto dc=GetDC(nullptr);
+ BitmapHandle bitmap(dc?CreateDIBitmap(dc,header,CBM_INIT,header+1,reinterpret_cast<BITMAPINFO*>(header),DIB_RGB_COLORS):nullptr);
+ if(dc)ReleaseDC(nullptr,dc);
+ dib.unlock();
+ memcpy(pngData.lock(),encoded.data(),encoded.size());pngData.unlock();
+ UINT format=RegisterClipboardFormatW(L"PNG");
+ {
+  Clipboard guard(owner);
+  if(!EmptyClipboard()||!dib.offer(CF_DIB))return false;
+  if(bitmap&&SetClipboardData(CF_BITMAP,bitmap.get()))bitmap.release();
+  pngData.offer(format);
+ }
+ // Never acknowledge an image solely because a tray notification was posted.
+ Clipboard readback(owner);
+ if(GetClipboardOwner()!=owner)return false;
+ auto block=GetClipboardData(CF_DIB);
+ if(!block||GlobalSize(block)<sizeof(BITMAPINFOHEADER)+stride*h)return false;
+ auto info=static_cast<const BITMAPINFOHEADER*>(GlobalLock(block));
+ if(!info)return false;
+ bool valid=info->biWidth==LONG(w)&&info->biHeight==LONG(h)&&info->biBitCount==24;
+ GlobalUnlock(block);return valid;
+}
+Bytes encodePicture(const Bytes& raw){
+ uint32_t wh[2];memcpy(wh,raw.data(),8);int w=ntohl(wh[0]),h=ntohl(wh[1]);
+ Gdiplus::Bitmap bmp(w,h,w*4,PixelFormat32bppPARGB,const_cast<BYTE*>(raw.data()+16));
+ CLSID encoder={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
+ ComPtr<IStream> stream;ok(CreateStreamOnHGlobal(nullptr,TRUE,&stream));
+ if(bmp.Save(stream.Get(),&encoder,nullptr)!=Gdiplus::Ok)throw 1;
+ STATSTG st{};ok(stream->Stat(&st,STATFLAG_NONAME));if(!st.cbSize.QuadPart||st.cbSize.QuadPart>150000000)throw 1;
+ Bytes bytes(st.cbSize.LowPart);ULONG n=0;
+ ok(stream->Seek({},STREAM_SEEK_SET,nullptr));ok(stream->Read(bytes.data(),ULONG(bytes.size()),&n));
+ if(n!=bytes.size())throw 1;
+ return bytes;
+}
+bool pasteText(const Bytes& b){
+ Clipboard lock;
   int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(char*)b.data(),int(b.size()),nullptr,0);if(!n)throw 1;
   auto h=GlobalAlloc(GMEM_MOVEABLE|GMEM_ZEROINIT,(n+1)*sizeof(wchar_t));auto p=(wchar_t*)GlobalLock(h);
   if(!p){GlobalFree(h);return false;}
   MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,(char*)b.data(),int(b.size()),p,n);GlobalUnlock(h);
   if(!EmptyClipboard()||!SetClipboardData(CF_UNICODETEXT,h)){GlobalFree(h);return false;}
- }
  return true;
 }
 void saveImage(){
@@ -168,22 +235,16 @@ int receive(Event& e){
  }
  case 104:status(L"Mac 已接收");break;
  case 105:status(L"对端未接收");break;
- case 16:{BitmapHandle h;if(std::find(b.begin(),b.end(),0)!=b.end()||!paste(b,false,h))return 0;status(L"已收到文字");break;}
+ case 16:{if(std::find(b.begin(),b.end(),0)!=b.end()||!pasteText(b))return 0;status(L"已收到文字");break;}
  case 17:{
-  uint32_t wh[2];memcpy(wh,b.data(),8);int w=ntohl(wh[0]),h=ntohl(wh[1]);
-  Gdiplus::Bitmap bmp(w,h,w*4,PixelFormat32bppPARGB,b.data()+16);
-  HBITMAP handle=nullptr;if(bmp.GetHBITMAP(Gdiplus::Color(255,255,255),&handle)!=Gdiplus::Ok)return 0;
-  BitmapHandle image(handle);
-  {Clipboard lock;if(!EmptyClipboard()||!SetClipboardData(CF_BITMAP,image.get()))return 0;image.release();}
-  lastFile.clear();lastImage.clear();status(L"截图已复制 · Ctrl+V");
-  CLSID encoder={0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
-  ComPtr<IStream> stream;
-  if(SUCCEEDED(CreateStreamOnHGlobal(nullptr,TRUE,&stream))&&bmp.Save(stream.Get(),&encoder,nullptr)==Gdiplus::Ok){
-   STATSTG st{};stream->Stat(&st,STATFLAG_NONAME);lastImage.resize(st.cbSize.LowPart);
-   ULONG n=0;stream->Seek({},STREAM_SEEK_SET,nullptr);stream->Read(lastImage.data(),ULONG(lastImage.size()),&n);
-   if(store)saveImage();note(L"截图已复制 · 点击保存并查看");
-  }
-  break;
+  lastFile.clear();lastImage.clear();
+  try{lastImage=encodePicture(b);}catch(...){status(L"图片解码失败");return 0;}
+  bool copied=false;
+  try{copied=publishPicture(win,b,lastImage);}catch(...){}
+  if(store){try{saveImage();}catch(...){note(L"自动保存失败，可从托盘重试");}}
+  status(copied?L"截图已复制 · Ctrl+V":L"未复制 · 可在托盘重试");
+  note(copied?L"截图已复制 · Ctrl+V 粘贴，点击查看":L"剪贴板忙 · 右键托盘选择重新复制");
+  return copied;
  }
  case 33:lastImage.clear();lastFile=fs::u8path(std::string(b.begin(),b.end()));note(L"收到 Mac 录屏，点击查看");break;
  default:return 0;
@@ -250,12 +311,13 @@ void menu(HMENU m){
  AppendMenuW(m,MF_STRING,send,hot?L"发送剪贴板到 Mac\tCtrl+Alt+S":L"发送剪贴板到 Mac");
  AppendMenuW(m,MF_STRING|(automatic?MF_CHECKED:0),autoShot,L"自动发送截图");
  AppendMenuW(m,MF_STRING|(store?MF_CHECKED:0),autoSave,L"自动保存收到的截图");
+ if(!lastImage.empty()||lastFile.extension()==L".png")AppendMenuW(m,MF_STRING,recopy,L"重新复制收到的截图");
  if(!lastImage.empty())AppendMenuW(m,MF_STRING,keep,L"保存收到的截图");
  AppendMenuW(m,MF_STRING,shots,L"打开截图收件夹");
  AppendMenuW(m,MF_STRING,movies,L"打开录屏收件夹");
 }
 bool command(int id){
- if(id<toggle||id>setup)return false;
+ if(id<toggle||id>recopy)return false;
  try{
  if(id==setup){
   if(MessageBoxW(win,L"解除配对并关闭 Wire？请同时在 Mac 解除。",title,MB_YESNO|MB_DEFBUTTON2)==IDYES){
@@ -264,6 +326,16 @@ bool command(int id){
  }
  else if(id==toggle){if(enabled)stop();else start();save(L"WireEnabled",enabled);}
  else if(id==send)fromClipboard();
+ else if(id==recopy){
+  try{
+   Bytes bytes=lastImage.empty()?read(lastFile,150000000):lastImage;
+   ComPtr<IStream> stream;ok(CreateStreamOnHGlobal(nullptr,TRUE,&stream));
+   ok(stream->Write(bytes.data(),ULONG(bytes.size()),nullptr));ok(stream->Seek({},STREAM_SEEK_SET,nullptr));
+   Gdiplus::Bitmap image(stream.Get());
+   if(!publishPicture(win,rawImage(image),bytes))throw 1;
+   note(L"已重新复制截图 · Ctrl+V 粘贴");
+  }catch(...){note(L"复制失败，请检查剪贴板是否被占用");}
+ }
  else if(id==keep)reveal();
  else if(id==autoShot){automatic=!automatic;save(L"WireAuto",automatic);}
  else if(id==autoSave){store=!store;save(L"RelaySave",store);}

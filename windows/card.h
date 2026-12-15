@@ -73,7 +73,7 @@ void finishOCR(){
  try{
   auto s=result.get();int n=WideCharToMultiByte(CP_UTF8,0,s.c_str(),int(s.size()),nullptr,0,nullptr,nullptr);
   if(!n)throw 1;Relay::Bytes bytes(n);WideCharToMultiByte(CP_UTF8,0,s.c_str(),int(s.size()),(char*)bytes.data(),n,nullptr,nullptr);
-  Relay::BitmapHandle empty;if(!Relay::paste(bytes,false,empty))throw 1;
+  if(!Relay::pasteText(bytes))throw 1;
   Relay::note(L"OCR 文字已复制");
  }catch(...){Relay::note(L"未识别到文字，请检查系统 OCR 语言包");}
 }
