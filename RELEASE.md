@@ -1,4 +1,8 @@
-## HoldShot 3.1.0 · Wire 双端预览版
+## HoldShot 3.1.0 RC2 · Windows 拖动闪屏修正
+
+Windows 取景器会在内存中拼好整帧再显示，拖动时复用同一张暗色背景。请从 Windows 托盘退出旧版，解压覆盖后在主界面确认显示 3.1.0 RC2。长按鼠标后反复拉大、缩小选框，再试一次 Alt+Q。请留意选框外的亮度是否稳定。
+
+已装 RC1 的 Mac 可以继续使用，Wire 协议和 Mac 代码未变。双向发送和粘贴已在 RC1 实机确认。RC2 仍属于预发布版，需在原来闪屏的显示器上验证。
 
 请从本页 Assets 下载同一组 **HoldShot-Windows11-x64.zip** 和 **HoldShot-macOS-universal.zip**。可用 SHA256SUMS.txt 核对文件。两个包均为测试版，Windows 未做发布者签名，Mac 为临时签名、未公证。
 

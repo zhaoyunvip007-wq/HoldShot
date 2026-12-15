@@ -33,6 +33,46 @@ void clipboardTest(){
  DestroyWindow(win);win=nullptr;
  puts("Wire receive -> Windows clipboard DIB, PNG and bitmap verified");
 }
+// Exercise the real layered window on a disposable Windows desktop. A synthetic
+// source allows precise pixel checks without reading the runner's desktop.
+void guideTest(){
+ instance=GetModuleHandleW(nullptr);
+ WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=pane;wc.lpszClassName=panel;
+ assert(RegisterClassW(&wc));
+ guide=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_LAYERED|WS_EX_TRANSPARENT,
+      panel,L"",WS_POPUP|WS_CLIPCHILDREN,0,0,0,0,nullptr,nullptr,instance,nullptr);
+ assert(guide&&!IsWindowVisible(guide));
+ normal=(HFONT)GetStockObject(DEFAULT_GUI_FONT);
+ screen={10,12,810,612};
+ const auto original=RGB(218,185,148);
+ frozen=std::make_unique<Frame>(screen,800,600,true);
+ fill(frozen->dc,{0,0,800,600},original);
+ freezeAttempted=true;
+ gesture.start(110,112,GetTickCount(),0,6);
+ pos={110,112};constrainSelection();drawGuide();
+ assert(IsWindowVisible(guide)&&guideSurface.back&&guideSurface.shade);
+ auto back=guideSurface.back.get(),mask=guideSurface.shade.get();
+ const auto dim=GetPixel(back->dc,5,5);
+ assert(GetRValue(dim)>70&&GetRValue(dim)<110);
+ RECT bounds{};assert(GetWindowRect(guide,&bounds)&&EqualRect(&screen,&bounds));
+ for(int i=0;i<120;i++){
+    pos={380+(i%40)*5,312+(i%20)*4};
+    gesture.move(pos.x,pos.y,GetTickCount());constrainSelection();drawGuide();
+    assert(guideSurface.back.get()==back&&guideSurface.shade.get()==mask);
+    assert(GetPixel(back->dc,5,5)==dim);
+    assert(GetPixel(back->dc,125,125)==original);
+    assert(GetPixel(frozen->dc,5,5)==original);
+    assert(GetPixel(frozen->dc,125,125)==original);
+    if(i%40<20)assert(GetPixel(back->dc,480,110)==dim);
+    if(i%40>23)assert(GetPixel(back->dc,480,110)==original);
+ }
+ gesture.mode=Gesture::video;drawGuide();
+ assert(!frozen&&!guideSurface.shade&&guideSurface.back.get()==back&&GetPixel(back->dc,5,5)==key);
+ clearGuide();
+ assert(!IsWindowVisible(guide)&&!guideSurface.back&&!guideSurface.shade);
+ DestroyWindow(guide);guide=nullptr;UnregisterClassW(panel,instance);
+ puts("Windows guide: first frame, 120 drag frames, stable shade, untouched source, video switch and cleanup passed");
+}
 int main(int argc,char** argv){
  ULONG_PTR token=0;Gdiplus::GdiplusStartupInput input;
  assert(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok);
@@ -55,7 +95,7 @@ int main(int argc,char** argv){
   huge=data;huge.resize(16777217);assert(!Relay::png(huge));
   assert(Relay::decodeImage(data));
   assert(!Relay::capture("work/transfer-test/incoming.mp4"));
-  if(argc==2&&!strcmp(argv[1],"--test-clipboard"))clipboardTest();
+  if(argc==2&&!strcmp(argv[1],"--test-clipboard")){guideTest();clipboardTest();}
   fs::remove_all(Relay::root);
  }
  Gdiplus::GdiplusShutdown(token);

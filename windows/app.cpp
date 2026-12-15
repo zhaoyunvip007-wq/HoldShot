@@ -111,11 +111,13 @@ void soundChange(bool set){
     sound=set;movie.sound=set;save(L"audio",sound);update();
     SetWindowTextW(audioButton,sound?tr(L"有声",L"Audio on"):tr(L"无声",L"Muted"));
 }
+#include "guide.h"
 void clearGuide(){
     hold.phase=HoldObserver::blocked;armed=false;gesture.pending=false;dirty=false;
     KillTimer(win,1);KillTimer(win,9);
     if(selector&&GetCapture()==selector)ReleaseCapture();
     if(selector)ShowWindow(selector,SW_HIDE);ShowWindow(guide,SW_HIDE);
+    guideSurface.reset();
 }
 void stop(){
     if(state==wait3){KillTimer(win,2);ShowWindow(bar,SW_HIDE);state=idle;message(tr(L"已取消",L"Cancelled"));}
@@ -175,17 +177,14 @@ void drawGuide(){
         freezeAttempted=true;
         if(IsWindowVisible(notice)){ShowWindow(notice,SW_HIDE);DwmFlush();}
         if(!freezeDisplay())return;
-        SetLayeredWindowAttributes(guide,0,255,LWA_ALPHA);
     }
-    if(gesture.mode==Gesture::video){
-        frozen.reset();
-        SetLayeredWindowAttributes(guide,key,0,LWA_COLORKEY);
-    }else if(!frozen)return;
-    if(!IsWindowVisible(guide)){
-        ShowWindow(notice,SW_HIDE);
-        SetWindowPos(guide,HWND_TOPMOST,screen.left,screen.top,screen.right-screen.left,screen.bottom-screen.top,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    if(gesture.mode==Gesture::video)frozen.reset();
+    else if(!frozen)return;
+    if(!IsWindowVisible(guide))ShowWindow(notice,SW_HIDE);
+    if(!guideSurface.present()){
+        clearGuide();frozen.reset();
+        message(tr(L"取景器显示失败，请重试",L"Cannot display viewfinder. Try again."));
     }
-    InvalidateRect(guide,nullptr,FALSE);
 }
 void queueGuide(){dirty=true;}
 // No global mouse hook. Only an explicitly requested, transient selector
@@ -318,62 +317,8 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
     if(m==WM_ERASEBKGND)return 1;
     if(m==WM_PAINT){
         PAINTSTRUCT ps;auto dc=BeginPaint(h,&ps);RECT r;GetClientRect(h,&r);
-        if(h==guide){
-            if(frozen)BitBlt(dc,0,0,frozen->w,frozen->h,frozen->dc,0,0,SRCCOPY);
-            else fill(dc,r,key);
-            bool vid=gesture.mode==Gesture::video;
-            COLORREF c=vid?RGB(255,54,68):RGB(0,216,160);
-            int x=pos.x-screen.left,y=pos.y-screen.top;
-            RECT box=area;
-            if(vid&&lockWindow&&target.handle)IntersectRect(&box,&area,&target.bounds);
-            OffsetRect(&box,-screen.left,-screen.top);
-            bool valid=gesture.locked&&box.right-box.left>=6&&box.bottom-box.top>=6;
-            if(frozen){
-                Gdiplus::Graphics g(dc);
-                Gdiplus::SolidBrush shade(Gdiplus::Color(148,0,0,0));
-                if(valid)g.ExcludeClip(Gdiplus::Rect(box.left,box.top,box.right-box.left,box.bottom-box.top));
-                g.FillRectangle(&shade,0,0,int(r.right),int(r.bottom));g.ResetClip();
-                if(valid){
-                    Gdiplus::Pen thirds(Gdiplus::Color(75,255,255,255),1),bracket(Gdiplus::Color(255,255,255),3);
-                    for(int k:{1,2}){
-                        int xx=box.left+k*(box.right-box.left)/3,yy=box.top+k*(box.bottom-box.top)/3;
-                        g.DrawLine(&thirds,xx,int(box.top),xx,int(box.bottom));g.DrawLine(&thirds,int(box.left),yy,int(box.right),yy);
-                    }
-                    for(int i:{-1,1})for(int j:{-1,1}){
-                        int a=i==1?box.left:box.right,b=j==1?box.top:box.bottom;
-                        g.DrawLine(&bracket,a,b,a+i*u(14),b);g.DrawLine(&bracket,a,b,a,b+j*u(14));
-                    }
-                }
-            }
-            for(int i=0;i<2;i++){
-                HPEN p=CreatePen(PS_SOLID,i?u(2):u(4),i?c:RGB(31,40,47));
-                auto old=SelectObject(dc,p);auto br=SelectObject(dc,GetStockObject(NULL_BRUSH));
-                if(valid)Rectangle(dc,box.left,box.top,box.right,box.bottom);
-                MoveToEx(dc,x-u(14),y,nullptr);LineTo(dc,x+u(14),y);
-                MoveToEx(dc,x,y-u(14),nullptr);LineTo(dc,x,y+u(14));
-                SelectObject(dc,old);SelectObject(dc,br);DeleteObject(p);
-            }
-            if(frozen&&frozen->w>=11&&frozen->h>=11){
-                int a=x+162>r.right?x-154:x+22,b=y>195?y-182:y+58;
-                int sx=clamp(x-5,0,frozen->w-11),sy=clamp(y-5,0,frozen->h-11);
-                fill(dc,{a-3,b-3,a+135,b+159},RGB(17,21,27));SetStretchBltMode(dc,COLORONCOLOR);
-                StretchBlt(dc,a,b,132,132,frozen->dc,sx,sy,11,11,SRCCOPY);
-                int xx=a+12*(x-sx),yy=b+12*(y-sy);RECT marker{xx,yy,xx+12,yy+12};
-                FrameRect(dc,&marker,(HBRUSH)GetStockObject(WHITE_BRUSH));
-                auto col=GetPixel(frozen->dc,x,y);wchar_t label[32];
-                swprintf(label,32,L"12×  #%02X%02X%02X",GetRValue(col),GetGValue(col),GetBValue(col));
-                text(dc,label,{a,b+132,a+132,b+158},RGB(34,227,181),normal,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-            }
-            int a=x+u(20),b=y+u(18),hwid=valid?u(198):vid||gesture.locked?u(70):u(184);
-            if(a+hwid>r.right)a=max(2,x-hwid-u(20));if(b+u(40)>r.bottom)b=y-u(56);
-            RECT hint{a,b,a+hwid,b+u(34)};
-            auto hb=CreateSolidBrush(vid?red:green);auto ob=SelectObject(dc,hb);
-            auto op=SelectObject(dc,GetStockObject(NULL_PEN));RoundRect(dc,hint.left,hint.top,hint.right,hint.bottom,u(22),u(22));
-            SelectObject(dc,op);SelectObject(dc,ob);DeleteObject(hb);
-            wstring s=valid?to_wstring(box.right-box.left)+L" × "+to_wstring(box.bottom-box.top)+(vid?tr(L"   录屏",L"   Record"):tr(L"   截图",L"   Screenshot")):
-                (vid?tr(L"录屏",L"Record"):gesture.locked?tr(L"截图",L"Screenshot"):tr(L"截图  ·  继续按住录屏",L"Screenshot  ·  Hold for video"));
-            text(dc,s,hint,RGB(255,255,255),normal,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-        }else{
+        // The compositor retains the last complete guide bitmap.
+        if(h!=guide){
             if(h==notice&&Card::active()){Card::paint(dc);EndPaint(h,&ps);return 0;}
             fill(dc,r,RGB(37,37,40));r.left+=u(16);
             if(h==notice&&relayButton){
@@ -407,7 +352,6 @@ void init(){
     selector=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_LAYERED,panel,L"",WS_POPUP,0,0,0,0,nullptr,nullptr,instance,nullptr);
     if(selector&&!SetLayeredWindowAttributes(selector,0,1,LWA_ALPHA)){DestroyWindow(selector);selector=nullptr;}
     guide=make(WS_EX_LAYERED|WS_EX_TRANSPARENT);
-    SetLayeredWindowAttributes(guide,key,0,LWA_COLORKEY);
     bar=make(0);notice=make(WS_EX_LAYERED|WS_EX_TRANSPARENT);SetLayeredWindowAttributes(notice,0,242,LWA_ALPHA);
     SetWindowDisplayAffinity(bar,0x11);
     audioButton=child(bar,L"BUTTON",L"",AUDIO,111,9,80,34,BS_PUSHBUTTON);

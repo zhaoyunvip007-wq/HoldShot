@@ -19,6 +19,9 @@ if ($env:GITHUB_ACTIONS -eq 'true') {
 Invoke-Checked $bash @('wire/deps.sh','win')
 $libs='mbedtls','mbedx509','mbedcrypto','ws2_32','bcrypt','dnsapi','runtimeobject','mfplat' ,'mfreadwrite','mfuuid','ksuser','comctl32','user32','shell32','advapi32','gdiplus','dwmapi','gdi32','ole32','uuid','winhttp' | ForEach-Object {"-l$_"}
 $common=@('-std=c++17','-static','-O2','-Idist/tls-win/include','-Idist/lz4-1.10.0/lib','-Ldist/tls-win/library','-s','-DUNICODE','-D_UNICODE','-finput-charset=UTF-8','-fexec-charset=UTF-8')
+if ($env:GITHUB_REF_NAME -match '^v[0-9]+\.[0-9]+\.[0-9]+-rc\.([0-9]+)$') {
+  $common+=('-DHOLDSHOT_RC='+$Matches[1])
+}
 foreach($case in 'test','layout_test','muted_test'){
   Invoke-Checked 'g++.exe' ($common+@("windows/$case.cpp",'-o',"dist/$case.exe"))
   Invoke-Checked "./dist/$case.exe" @()
