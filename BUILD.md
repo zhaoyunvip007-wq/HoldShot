@@ -1,4 +1,4 @@
-# Building the Wire preview
+# Building HoldShot Wire
 
 Run from the repository root. Builds use pinned Mbed TLS 3.6.8 and LZ4 1.10.0 archives. The first build requires curl, tar, make, shasum or sha256sum and network access. wire/deps.sh checks SHA-256 before extraction and statically links the libraries. Use a fresh dist directory when changing compilers. The applications need no separate library installation.
 

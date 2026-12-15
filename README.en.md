@@ -1,6 +1,8 @@
-# HoldShot 3.1.0 · Wire preview
+# HoldShot 3.1.0 · Wire
 
-Use matching preview builds on macOS 15+ and Windows 11 x64. Quit the old pair first and retain both original apps for rollback. The Mac build is ad hoc signed and not notarized. The Windows binary is unsigned.
+[Download HoldShot 3.1.0](https://github.com/zhaoyunvip007-wq/HoldShot/releases/tag/v3.1.0)
+
+Use matching Wire builds on macOS 15+ and Windows 11 x64. Quit the old pair first and retain both original apps for rollback. The Mac build is ad hoc signed and not notarized. The Windows binary is unsigned.
 
 Enable Wire on Windows, then on the Mac. Pair on a trusted LAN. If mDNS discovery is unavailable, enter the Windows IPv4 address on the Mac. Confirm only if both six-digit codes match. Pairing grants the other device access to write clipboard data and deliver videos. Each side stores one key in the OS credential store. Forget the pairing on both sides to reset it. No SMB polling or offline forwarding.
 
