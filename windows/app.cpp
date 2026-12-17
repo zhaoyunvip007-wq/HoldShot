@@ -56,7 +56,7 @@ void navigate(Page page){
     syncUI();
     SetFocus(win);
 }
-void show(){navigate(Page::home);ShowWindow(win,SW_RESTORE);SetForegroundWindow(win);}
+void show(){ui.page=Page::home;ui.hover=ui.focus=-1;ShowWindow(win,SW_RESTORE);syncUI();SetForegroundWindow(win);}
 void update(){
     const bool busy=state!=idle;
     syncUI();
@@ -446,7 +446,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         case WirePing:
             if(Relay::ready()&&hs_send(Relay::endpoint,1,nullptr,0))Relay::status(tr(L"测速中…",L"Testing…"));
             break;
-        case WireSwitch:Relay::command(Relay::toggle);syncUI();break;
+        case QuickWire:case WireSwitch:Relay::command(Relay::toggle);syncUI();break;
         case RecordOnce:if(state==idle)armSelection(Gesture::video);else stop();break;
         case CheckVersion:checkUpdate();break;
         case ThemeStart:case ThemeStart+1:case ThemeStart+2:
@@ -476,7 +476,9 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
             break;
         case WindowMode:case RegionMode:
             if(state==idle&&!gesture.pending){lockWindow=LOWORD(w)==WindowMode;save(L"lockWindow",lockWindow);syncUI();}break;
-        case AudioSwitch:soundChange(!sound);break;
+        case QuickMode:
+            if(state==idle&&!gesture.pending){lockWindow=!lockWindow;save(L"lockWindow",lockWindow);syncUI();}break;
+        case QuickSound:case AudioSwitch:soundChange(!sound);break;
         case OpenMovies:PostMessageW(win,WM_COMMAND,FOLDER,0);break;
 
         case SHOW:show();break;

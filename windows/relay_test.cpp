@@ -89,6 +89,8 @@ void panelTest(){
         assert(btn&&IsWindowVisible(btn)&&IsWindowEnabled(btn));
         SendMessageW(btn,BM_CLICK,0,0);
     };
+    click(QuickMode);assert(!lockWindow);click(QuickMode);assert(lockWindow);
+    click(QuickSound);assert(sound);click(QuickSound);assert(!sound);
     click(Prefs);assert(ui.page==Page::settings);
     click(ThemeStart+2);assert(ui.dark);click(ThemeStart+1);assert(!ui.dark);
     click(RegionMode);assert(!lockWindow);click(WindowMode);assert(lockWindow);

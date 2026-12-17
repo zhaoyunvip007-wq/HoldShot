@@ -26,6 +26,8 @@ for test in test layout_test muted_test; do
 done
 ```
 
+The Windows CI runner also tests the native panel, manual selection and cancellation with gestures paused, a locked-window MP4 of a synthetic window, recent files, transfer and paste into a local Chromium page. Run these interactive fixtures on a disposable Windows desktop only. They change HoldShot preferences and clipboard contents.
+
 ## Manual acceptance
 
 Confirm both devices display the same code. Reject a first attempt, then pair, restart, reconnect, test sleep, disconnect, unplug mid-transfer, re-pair and verify text, a small pattern image, a 3K image and a video in both directions. Compare decoded pixels and file hashes. Check Wire RTT separately from mouse-up to completed paste. Try thumbnail drags into WeChat, Feishu and PowerPoint, system OCR languages, pinned window movement and annotation copies. Check Alt+Q conflicts, DPI changes, multiple monitors, microphone toggles and capture cancellation. Keep ad hoc preview builds separate from signed releases.

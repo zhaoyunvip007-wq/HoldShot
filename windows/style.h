@@ -127,6 +127,10 @@ void syncUI(){
     for(int i=0;i<4;i++)SetDlgItemTextW(win,DelayStart+i,labels[i]);
     SetDlgItemTextW(win,MainToggle,ui.busy?tr(L"停止录屏",L"Stop"):paused?tr(L"开启手势",L"Enable"):tr(L"暂停手势",L"Pause"));
     SetDlgItemTextW(win,AudioSwitch,sound?tr(L"关闭系统声音和麦克风",L"Disable system audio and mic"):tr(L"开启系统声音和麦克风",L"Enable system audio and mic"));
+    SetDlgItemTextW(win,QuickSound,sound?tr(L"关闭收音",L"Mute"):tr(L"开启收音",L"Enable audio"));
+    SetDlgItemTextW(win,QuickMode,lockWindow?tr(L"切换到屏幕区域",L"Use region"):tr(L"切换到锁定窗口",L"Use window"));
+    SetDlgItemTextW(win,QuickWire,ui.wireEnabled?tr(L"关闭 Wire",L"Disable Wire"):tr(L"开启 Wire",L"Enable Wire"));
+    SetDlgItemTextW(win,WirePanel,ui.online?tr(L"Wire 测速",L"Test Wire"):tr(L"Wire 配对",L"Pair Wire"));
     SetDlgItemTextW(win,Help,tr(L"使用帮助",L"Help"));
     SetDlgItemTextW(win,Prefs,tr(L"设置",L"Settings"));
     SetDlgItemTextW(win,BackHome,tr(L"返回",L"Back"));

@@ -47,7 +47,10 @@ try{
   if($LASTEXITCODE -or $imports -match '\b(SendInput|SetWindowsHookExW|mouse_event)\b'){throw 'Unexpected Windows input imports'}
 }finally{Pop-Location}
 if((Get-Item "$package/HoldShot.exe").VersionInfo.FileVersion -ne (Get-Content VERSION -Raw).Trim()){throw 'Windows version mismatch'}
-$items='WIRE-LICENSES.txt','LICENSE','RELAY-LICENSE.txt','Practice.html','README.md','README.en.md'
+$items='WIRE-LICENSES.txt','LICENSE','RELAY-LICENSE.txt','Practice.html','README.md','README.en.md','BUILD.md'
 Copy-Item -LiteralPath $items -Destination $package
 $paths=@("$package/HoldShot.exe")+@($items|ForEach-Object {"$package/$_"})
+New-Item -ItemType Directory -Force "$package/docs" | Out-Null
+Copy-Item -Path 'docs/*.png' -Destination "$package/docs"
+$paths+="$package/docs"
 Compress-Archive -LiteralPath $paths -DestinationPath 'dist/HoldShot-Windows11-x64.zip' -Force

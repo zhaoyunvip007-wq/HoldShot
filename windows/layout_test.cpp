@@ -32,6 +32,9 @@ int main(){
             assert(allowedControl(AudioSwitch,s)==(!s.saving&&page==Page::settings));
             for(int id:{WindowMode,RegionMode,DelayStart+indexForDelay(d)})
                 assert(allowedControl(id,s)==(!s.busy&&page==Page::settings));
+            assert(allowedControl(QuickSound,s)==!s.saving);
+            assert(allowedControl(QuickMode,s)==!s.busy);
+            assert(allowedControl(QuickWire,s));
             assert(allowedControl(Lang,s)==!s.busy);
             assert(visibleControl(OpenMovies,s)==(page==Page::home));
             assert(allowedControl(RecordOnce,s)==(!s.saving&&page==Page::home));

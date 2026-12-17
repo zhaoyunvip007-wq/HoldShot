@@ -32,7 +32,7 @@ struct ViewState {
 struct Hit {int id,x,y,w,h;const wchar_t *name;};
 constexpr int W=560,H=450,CaptureOnce=812,RecordOnce=814;
 constexpr int Help=201,MainToggle=202,DelayStart=210,AudioSwitch=214,OpenMovies=215,ExitApp=216,HideApp=217,Lang=218,WindowMode=219,RegionMode=220,LocalShots=221,Inbox=222;
-constexpr int WireSwitch=223,WirePing=224,Prefs=225,RecentFirst=226,WirePanel=228,BackHome=229,ThemeStart=230,CheckVersion=233;
+constexpr int WireSwitch=223,WirePing=224,Prefs=225,RecentFirst=226,WirePanel=228,BackHome=229,ThemeStart=230,CheckVersion=233,QuickSound=234,QuickMode=235,QuickWire=236;
 const Hit controls[]={
  {MainToggle,370,7,146,32,L"手势"},{HideApp,519,7,34,32,L"收起"},
  {CaptureOnce,95,145,115,37,L"立即截图"},{RecordOnce,220,145,115,37,L"开始录屏"},
@@ -41,6 +41,7 @@ const Hit controls[]={
  {LocalShots,39,361,139,35,L"截图文件夹"},{OpenMovies,180,361,138,35,L"录屏文件夹"},
  {Inbox,320,361,156,35,L"Wire 收件箱"},
  {Prefs,10,416,36,32,L"设置"},{Help,47,416,36,32,L"帮助"},{Lang,84,416,42,32,L"English"},
+ {QuickSound,218,416,90,32,L"收音"},{QuickMode,312,416,101,32,L"录屏范围"},{QuickWire,417,416,143,32,L"Wire"},
  {BackHome,12,7,86,32,L"返回"},
  {DelayStart,247,97,68,36,L"0.3 s"},{DelayStart+1,315,97,68,36,L"0.4 s"},
  {DelayStart+2,383,97,68,36,L"0.5 s"},{DelayStart+3,451,97,68,36,L"0.7 s"},
@@ -53,7 +54,7 @@ const Hit controls[]={
 constexpr int indexForDelay(int ms){return ms==300?0:ms==400?1:ms==500?2:3;}
 inline bool visibleControl(int id,const ViewState& s){
     switch(id){
-    case MainToggle:case HideApp:case Prefs:case Lang:case Help:return true;
+    case MainToggle:case HideApp:case Prefs:case Lang:case Help:case QuickSound:case QuickMode:case QuickWire:return true;
     case BackHome:return s.page!=Page::home;
     case WireSwitch:case WirePing:return s.page==Page::wire;
     case RecentFirst:case RecentFirst+1:return s.page==Page::home&&!s.recent[id-RecentFirst].path.empty();
@@ -64,8 +65,8 @@ inline bool visibleControl(int id,const ViewState& s){
 inline bool allowedControl(int id,const ViewState& s){
     if(!visibleControl(id,s))return false;
     if(id==WirePing)return s.online;
-    if(id==MainToggle||id==AudioSwitch||id==RecordOnce)return !s.saving;
-    if(s.busy&&(id==CaptureOnce||id==Lang||id==WindowMode||id==RegionMode||(id>=DelayStart&&id<DelayStart+4)))return false;
+    if(id==MainToggle||id==QuickSound||id==AudioSwitch||id==RecordOnce)return !s.saving;
+    if(s.busy&&(id==QuickMode||id==CaptureOnce||id==Lang||id==WindowMode||id==RegionMode||(id>=DelayStart&&id<DelayStart+4)))return false;
     return true;
 }
 template<class Canvas>void scene(Canvas& c,const ViewState& s){
@@ -97,7 +98,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     const auto wire=s.online?tr(L"Wire 已连接",L"Wire online"):s.wireEnabled?tr(L"Wire 等待连接",L"Wire waiting"):tr(L"Wire 已关",L"Wire off");
     if(highlight(MainToggle))c.box(370,8,146,30,9,hover);
     c.box(392,20,6,6,3,s.busy?red:s.paused?muted:green);
-    text(404,23,110,s.busy?tr(L"停止录屏",L"Stop recording"):ready,12,muted);
+    text(404,23,110,s.saving?tr(L"保存中",L"Saving"):s.busy?tr(L"停止录屏",L"Stop recording"):ready,12,muted);
     if(highlight(HideApp))c.box(520,8,32,30,9,edge);
     c.line(531,18,541,28,1.3,muted);c.line(531,28,541,18,1.3,muted);
     if(s.page!=Page::home)text(22,23,73,tr(L"‹  返回",L"‹  Back"),13,accent);
@@ -163,7 +164,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
         text(419,369,95,tr(L"退出",L"Quit"),13,red,2);
     }else if(s.page==Page::wire){
         center(79,L"HoldShot Wire",23,ink,true);center(123,wire,15,s.online?green:muted,true);
-        center(162,s.wire,13,muted);center(199,s.rtt,14,ink);
+        center(162,s.wireEnabled?s.wire:tr(L"开启后可与 Mac 配对",L"Enable Wire to pair with a Mac"),13,muted);center(199,s.rtt,14,ink);
         surface(WireSwitch,78,237,194,40);surface(WirePing,288,237,194,40);
         text(78,257,194,s.wireEnabled?tr(L"关闭 Wire",L"Disable Wire"):tr(L"开启 Wire",L"Enable Wire"),13,ink,1,true);
         text(288,257,194,tr(L"测速",L"Test connection"),13,s.online?accent:muted,1,true);
@@ -190,9 +191,9 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     c.box(21,425,14,14,7,gear);c.box(23,427,10,10,5,paper);c.box(26,430,4,4,2,gear);
     text(47,432,36,L"?",16,s.page==Page::help||highlight(Help)?accent:muted,1,true);
     text(84,432,42,english?L"中":L"EN",12,highlight(Lang)?accent:muted,1,true);
-    text(223,432,75,s.sound?tr(L"收音 开",L"Audio on"):tr(L"收音 关",L"Audio off"),11,muted,2);
-    c.line(310,427,310,437,1,edge);text(316,432,91,s.lockWindow?tr(L"锁定窗口",L"Window"):tr(L"屏幕区域",L"Region"),11,muted,1);
-    c.line(415,427,415,437,1,edge);c.box(429,429,6,6,3,wireDot);text(442,432,115,wire,11,muted);
+    text(223,432,75,s.sound?tr(L"收音 开",L"Audio on"):tr(L"收音 关",L"Audio off"),11,highlight(QuickSound)||s.sound?accent:muted,2);
+    c.line(310,427,310,437,1,edge);text(316,432,91,s.lockWindow?tr(L"锁定窗口",L"Window"):tr(L"屏幕区域",L"Region"),11,highlight(QuickMode)?accent:muted,1);
+    c.line(415,427,415,437,1,edge);c.box(429,429,6,6,3,wireDot);text(442,432,115,wire,11,highlight(QuickWire)?accent:muted);
     for(auto a:controls)if(s.focus==a.id&&visibleControl(a.id,s))
         c.line(a.x+6,a.y+a.h-2,a.x+a.w-6,a.y+a.h-2,2,accent);
 }

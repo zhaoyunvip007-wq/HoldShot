@@ -1,12 +1,20 @@
-# HoldShot 3.1.0 · Wire
+# HoldShot 3.2.0
 
-[Download HoldShot 3.1.0](https://github.com/zhaoyunvip007-wq/HoldShot/releases/tag/v3.1.0)
+Capture screenshots and video locally, or use Wire to send text, images and recordings between Mac and Windows.
 
-Use matching Wire builds on macOS 15+ and Windows 11 x64. Quit the old pair first and retain both original apps for rollback. The Mac build is ad hoc signed and not notarized. The Windows binary is unsigned.
+[Windows 11 x64](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.2.0/HoldShot-Windows11-x64.zip) · [macOS 15+ Universal](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.2.0/HoldShot-macOS-universal.zip) · [Release notes and SHA-256](https://github.com/zhaoyunvip007-wq/HoldShot/releases/tag/v3.2.0) · [中文](README.md)
 
-Enable Wire on Windows, then on the Mac. Pair on a trusted LAN. If mDNS discovery is unavailable, enter the Windows IPv4 address on the Mac. Confirm only if both six-digit codes match. Pairing grants the other device access to write clipboard data and deliver videos. Each side stores one key in the OS credential store. Forget the pairing on both sides to reset it. No SMB polling or offline forwarding.
+| macOS | Windows |
+| --- | --- |
+| ![Mac dark mode preview](docs/mac-en.png) | ![Windows dark mode preview](docs/en.png) |
 
-Use Control+Option+S or Ctrl+Alt+S to send clipboard content. The Mac speed button and Windows Wire status area measure 100 small round trips. These timings exclude clipboard rendering. Local inboxes live under ~/Exchange/HoldShot and %LOCALAPPDATA%\\HoldShot\\Exchange\\HoldShot.
+Choose Screenshot or Capture, or select Record and drag, even with gestures paused. Start inside the target window or choose Region to span windows. Click a recent capture to reveal it in Finder or Explorer. The gear opens delay and appearance settings. Change audio, recording area or Wire from the footer.
+
+Keep your existing 3.1.0 Wire pairing. Use matching Wire builds on macOS 15+ and Windows 11 x64. Quit the old pair first and retain both original apps for rollback. The Mac build is ad hoc signed and not notarized. The Windows binary is unsigned.
+
+On Windows, click Pair Wire and Enable Wire. Then click Pair Wire on Mac. Pair on a trusted LAN. If mDNS discovery is unavailable, enter the Windows IPv4 address on the Mac. Confirm only if both six-digit codes match. Pairing grants the other device access to write clipboard data and deliver videos. Each side stores one key in the OS credential store. Forget the pairing on both sides to reset it. No SMB polling or offline forwarding.
+
+Use Control+Option+S or Ctrl+Alt+S to send clipboard content. The Test Wire buttons measure 100 small round trips. These timings exclude clipboard rendering. Local inboxes live under ~/Exchange/HoldShot and %LOCALAPPDATA%\\HoldShot\\Exchange\\HoldShot.
 
 Hold for 0.4 s on Mac or press Alt+Q on Windows and drag. Windows tries Ctrl+Alt+A if Alt+Q is busy. Hold still for 1.2 s for recording. Drag the saved image thumbnail to a file drop target, pin it, run system OCR, mark rectangles on a copy or locate the file. Right-click a Windows pin to close.
 
