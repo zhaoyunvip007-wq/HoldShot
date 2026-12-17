@@ -13,6 +13,7 @@ for test in MovieTests FreezeTests PreviewTests HUDTests WireTests AudioTests; d
  if [[ "$test" == AudioTests ]]; then
   ffmpeg -v error -f lavfi -i testsrc2=size=640x360:rate=30 -t 6 -c:v libx264 "$tmp/clip.mp4"
   for hz in 440 880; do ffmpeg -v error -f lavfi -i "sine=frequency=$hz:sample_rate=48000" -t 1 -c:a aac "$tmp/$hz.m4a"; done
-  "$tmp/$test" "$tmp/clip.mp4" "$tmp/440.m4a" "$tmp/880.m4a"
+  ffmpeg -v error -f lavfi -i color=black:size=640x360 -frames:v 1 -c:v libx264 "$tmp/still.mp4"
+  "$tmp/$test" "$tmp/clip.mp4" "$tmp/440.m4a" "$tmp/880.m4a" "$tmp/still.mp4"
  else "$tmp/$test"; fi
 done

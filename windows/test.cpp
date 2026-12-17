@@ -30,6 +30,15 @@ int main(){
     assert(sample(true,0,3800)==H::none);
     puts("passive hold, normal clicks, jitter, drag, modifiers and cancel passed");
     Gesture g;
+    for(auto intent:{Gesture::photo,Gesture::video}){
+        g.direct(20,40,10,5,intent);
+        assert(g.tick(4000)==intent && g.move(400,500,4010,true)==intent);
+        g.direct(30,30,100,8,intent);
+        assert(g.move(31,31,200,true)==Gesture::cancel);
+    }
+    g.direct(50,10,100,8,Gesture::held);
+    assert(g.tick(100)==Gesture::photo&&g.tick(1350)==Gesture::video);
+    puts("Explicit photo, video and tray gestures passed");
     for(int d:{300,400,500,700}){
         auto press=[&](){g.start(-500,80,100,d,5);};
         press();assert(g.move(-498,84,120,true)==Gesture::cancel);

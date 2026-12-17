@@ -56,6 +56,16 @@ import CoreGraphics
             precondition(g.tick(1 + UInt64(delay * 1_000_000_000)) == .show && !g.movie)
             precondition(g.tick(1_200_000_001) == .show && g.movie)
         }
+        let secondary = CGRect(x:-800,y:60,width:800,height:600)
+        g.beginRecording(at:CGPoint(x:-200,y:300),in:secondary)
+        precondition(g.movie && g.phase == .drawing)
+        precondition(g.move(to:CGPoint(x:-350,y:80),now:1,releasing:true) ==
+            .record(CGRect(x:-350,y:80,width:150,height:220)))
+        g.beginRecording(at:CGPoint(x:-200,y:300),in:secondary)
+        precondition(g.move(to:CGPoint(x:210,y:800),now:2,releasing:true) ==
+            .record(CGRect(x:-200,y:300,width:200,height:360)))
+        g.beginRecording(at:start,in:CGRect(x:0,y:0,width:600,height:400))
+        precondition(g.move(to:start,now:3,releasing:true) == .cancel)
         print("Gesture checks passed")
     }
 }

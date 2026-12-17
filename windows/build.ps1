@@ -38,6 +38,7 @@ try{
   Invoke-Checked './wire_test.exe' @()
   Invoke-Checked './relay_test.exe' @()
   if ($env:GITHUB_ACTIONS -eq 'true') {
+    Invoke-Checked './relay_test.exe' @('--test-panel')
     Invoke-Checked 'npm.cmd' @('install','--prefix','.','--ignore-scripts','--no-audit','--no-fund','--no-save','playwright-core@1.55.1')
     Copy-Item ../windows/paste_test.cjs .
     Invoke-Checked 'node.exe' @('paste_test.cjs')

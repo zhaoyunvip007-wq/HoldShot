@@ -26,6 +26,15 @@ struct HoldGesture {
         deadline = now &+ UInt64(delay * 1_000_000_000)
         return .withhold
     }
+    // A manual drag starts in movie mode, independent of the hold thresholds.
+    mutating func beginRecording(at p: CGPoint, in bounds: CGRect) {
+        self = HoldGesture()
+        phase = .drawing
+        movie = true
+        start = p
+        position = p
+        limit = bounds
+    }
     mutating func tick(_ now: UInt64) -> Action {
         guard phase != .idle, !locked, now >= deadline else { return .pass }
         if !movie && now >= movieDeadline {

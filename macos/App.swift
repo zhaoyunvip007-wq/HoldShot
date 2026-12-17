@@ -4,14 +4,17 @@ import ApplicationServices
 import AVFoundation
 import ScreenCaptureKit
 
-final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMenuDelegate {
+final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMenuDelegate, NSWindowDelegate {
     @Published var english = UserDefaults.standard.bool(forKey:"english") {
         didSet { UserDefaults.standard.set(english,forKey:"english"); updateIcon() }
     }
     @Published var lockWindow = UserDefaults.standard.object(forKey:"lockWindow") as? Bool ?? true {
         didSet { pointer.lockWindow = lockWindow; UserDefaults.standard.set(lockWindow,forKey:"lockWindow") }
     }
-    @Published var page = 0
+    enum Panel { case settings, help }
+    @Published var panel: Panel?
+    @Published var recentRevision = 0
+    var pendingMovie: URL? { recorder.url }
     @Published var checkingScreen = false
     private var screenAccess = ScreenAccess()
     @Published var screen = false
@@ -38,10 +41,41 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     var stopLabel:String { recorder.menuTitle }
     var canStop:Bool { phase == .countdown || phase == .capturing || phase == .preparing }
     @objc func stopMovie() { recorder.stop() }
-    private var selecting = false
+    @Published private(set) var selecting = false
+    private var selectors = [RecordingPanel]()
+
+    @objc func selectMovie() {
+        guard !active, !selecting, canChangeAudio, !NSScreen.screens.isEmpty else { return }
+        guard screen else { checkScreen(then: selectMovie); return }
+        selecting = true
+        pointer.stop()
+        hide()
+        NSApp.activate(ignoringOtherApps:true)
+        selectors = NSScreen.screens.map { display in
+            RecordingPanel(display:display, lockWindow:lockWindow) { [weak self] region, target in
+                guard let self else { return }
+                self.dismissSelectors()
+                guard let region else { self.show(); return }
+                self.recorder.begin(region,on:display,target:target)
+                if !self.active { self.show() }
+            }
+        }
+        for picker in selectors { picker.orderFrontRegardless() }
+        selectors.first?.makeKey()
+    }
+    private func dismissSelectors() {
+        guard !selectors.isEmpty else { return }
+        for picker in selectors { picker.orderOut(nil) }
+        selectors.removeAll()
+        selecting = false
+        refresh()
+    }
+    func applicationDidResignActive(_ notification: Notification) { dismissSelectors() }
+    func windowDidBecomeKey(_ notification: Notification) { recentRevision += 1 }
+    func windowWillClose(_ notification: Notification) { panel = nil }
     @objc func selectShot() {
         guard !active, !selecting, let display = NSScreen.main else { return }
-        guard screen else { checkScreen(thenCapture:true); return }
+        guard screen else { checkScreen(then: selectShot); return }
         selecting = true
         pointer.stop()
         hide()
@@ -135,7 +169,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         pointer.lockWindow = lockWindow
         recorder.audio = sound
         recorder.requestAudio = { [weak self] in self?.toggleSound() }
-        recorder.openSettings = { [weak self] in self?.show() }
+        recorder.openSettings = { [weak self] in self?.showSettings() }
         recorder.audioFailed = { [weak self] in self?.sound = false }
         recorder.changed = { [weak self] in
             guard let self else { return }
@@ -204,8 +238,12 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         }
         add("HoldShot  ·  " + state,nil)
         if active { add(stopLabel,canStop ? #selector(stopMovie) : nil) }
-        if !active && !selecting { add(tr("截图…","Capture…"),#selector(selectShot)) }
-        add(tr("手势与权限…","Settings…"),#selector(show))
+        if !active && !selecting {
+            add(tr("截图…","Capture…"),#selector(selectShot))
+            add(tr("开始录屏…","Record…"),canChangeAudio ? #selector(selectMovie) : nil)
+        }
+        add(tr("打开 HoldShot","Open HoldShot"),#selector(show))
+        add(tr("手势与权限…","Settings…"),#selector(showSettings))
         add(english ? "简体中文" : "English",active ? nil : #selector(language))
         add(tr("同时录制系统声音和麦克风","System audio and microphone"), canChangeAudio ? #selector(toggleSound) : nil)
         menu.items.last?.state = sound ? .on : .off
@@ -237,7 +275,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     }
     @objc func toggle() { paused.toggle() }
     @objc func language() { english.toggle() }
-    func hide() { page = 0; window?.orderOut(nil) }
+    func hide() { panel = nil; window?.orderOut(nil) }
     @objc func quit() { NSApp.terminate(nil) }
     private func prepareWindow(){
         guard window == nil else{return}
@@ -245,25 +283,28 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         content.sizingOptions = []
         window = NSWindow(contentViewController:content)
         window.styleMask = [.titled,.closable,.miniaturizable,.fullSizeContentView]
-        window.isOpaque=false;window.backgroundColor = .clear;window.appearance=NSAppearance(named:.darkAqua)
+        window.delegate = self
+        window.backgroundColor = .windowBackgroundColor
         window.title = "HoldShot"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = true
-        window.setContentSize(NSSize(width:440,height:474))
+        window.setContentSize(SettingsView.size)
         window.collectionBehavior = [.moveToActiveSpace,.fullScreenAuxiliary]
         window.center()
     }
     @objc func show() {
+        dismissSelectors()
         prepareWindow()
         refresh()
-        page = 0
+        panel = nil
         NSApp.unhide(nil)
         if window.isMiniaturized { window.deminiaturize(nil) }
         NSApp.activate(ignoringOtherApps:true)
         window.makeKeyAndOrderFront(nil)
     }
+    @objc func showSettings() { show(); panel = .settings }
     @objc func practice() {
         if let url = Bundle.main.url(forResource:"Practice",withExtension:"html") {
             if NSWorkspace.shared.open(url) { window?.orderOut(nil) }
@@ -271,13 +312,14 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     }
     @objc private func reconnectMouse(_ note:Notification) {
         guard item != nil else { return }
+        dismissSelectors()
         pointer.stop()
         refresh()
     }
     func revealApplication() {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
-    func checkScreen(thenCapture:Bool = false) {
+    func checkScreen(then proceed:(() -> Void)? = nil) {
         guard !checkingScreen, !active, !selecting else { return }
         checkingScreen = true
         Task { @MainActor in
@@ -287,11 +329,11 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             _ = self.screenAccess.refresh(CGPreflightScreenCaptureAccess(),displaysAvailable:content?.displays.isEmpty == false)
             self.refresh()
             if self.screen {
-                if thenCapture { self.selectShot() }
+                proceed?()
                 return
             }
             self.show()
-            self.page = 2
+            self.panel = .settings
             let alert = NSAlert()
             alert.messageText = tr("当前 HoldShot 无法访问屏幕","Screen access is unavailable")
             alert.informativeText = tr("请在「录屏与系统录音」中核对下方这个应用。已开启但仍然失败时，退出同名的其他版本，重新添加当前应用并重新打开。","Check this copy under Screen & System Audio Recording. Quit duplicate copies and re-add this app if needed, then reopen it.") + "\n" + Bundle.main.bundlePath
@@ -322,7 +364,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         let root = menu.addItem(withTitle:"HoldShot",action:nil,keyEquivalent:"")
         let appMenu = NSMenu(title:"HoldShot")
         root.submenu = appMenu
-        let settings = appMenu.addItem(withTitle:"HoldShot…",action:#selector(Controller.show),keyEquivalent:",")
+        let settings = appMenu.addItem(withTitle:"HoldShot…",action:#selector(Controller.showSettings),keyEquivalent:",")
         settings.target = delegate
         appMenu.addItem(withTitle:tr("退出 HoldShot","Quit HoldShot"),action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         app.mainMenu = menu

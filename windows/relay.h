@@ -54,7 +54,7 @@ bool png(const Bytes& b){
  auto w=num(16),h=num(20);return w&&h&&w<=8192&&h<=8192&&w*h<=32000000;
 }
 
-void status(wstring msg){ui.wire=summary=msg;ui.online=online;ui.wireEnabled=enabled;refreshUI();}
+void status(wstring msg){ui.wire=summary=msg;ui.online=online;ui.wireEnabled=enabled;if(win&&ui.page==Page::wire)syncUI();else refreshUI();}
 Bytes rawImage(Gdiplus::Bitmap& bmp){
  auto w=bmp.GetWidth(),h=bmp.GetHeight();
  if(!w||!h||w>8192||h>8192||w*h>32000000)throw 1;

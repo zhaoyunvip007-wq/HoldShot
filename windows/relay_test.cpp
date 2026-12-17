@@ -73,6 +73,66 @@ void guideTest(){
  DestroyWindow(guide);guide=nullptr;UnregisterClassW(panel,instance);
  puts("Windows guide: first frame, 120 drag frames, stable shade, untouched source, video switch and cleanup passed");
 }
+// Run only on a disposable Windows CI desktop. Use a synthetic window as a
+// recording target. No microphone, desktop grab or paired device is required.
+void panelTest(){
+    instance=GetModuleHandleW(nullptr);
+    INITCOMMONCONTROLSEX cc{sizeof(cc),ICC_STANDARD_CLASSES};InitCommonControlsEx(&cc);
+    WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=mainWindow;wc.lpszClassName=cls;
+    assert(RegisterClassW(&wc));
+    wc.lpfnWndProc=pane;wc.lpszClassName=panel;assert(RegisterClassW(&wc));
+    win=CreateWindowExW(0,cls,title,WS_POPUP|WS_CLIPCHILDREN,0,0,W,H,nullptr,nullptr,instance,nullptr);
+    assert(win);init();KillTimer(win,Observe);paused=true;
+    ShowWindow(win,SW_SHOW);UpdateWindow(win);
+    auto click=[](int id){
+        auto btn=GetDlgItem(win,id);
+        assert(btn&&IsWindowVisible(btn)&&IsWindowEnabled(btn));
+        SendMessageW(btn,BM_CLICK,0,0);
+    };
+    click(Prefs);assert(ui.page==Page::settings);
+    click(ThemeStart+2);assert(ui.dark);click(ThemeStart+1);assert(!ui.dark);
+    click(RegionMode);assert(!lockWindow);click(WindowMode);assert(lockWindow);
+    click(DelayStart+2);assert(delay==500);click(DelayStart+1);
+    click(Help);assert(ui.page==Page::help);
+    click(BackHome);click(WirePanel);assert(ui.page==Page::wire&&!IsWindowEnabled(GetDlgItem(win,WirePing)));
+    click(BackHome);
+    for(int id:{RecordOnce,CaptureOnce}){
+        click(id);assert(armed&&IsWindowVisible(selector));
+        SendMessageW(selector,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(64,64));
+        assert(gesture.pending&&gesture.mode==(id==RecordOnce?Gesture::video:Gesture::photo));
+        SendMessageW(selector,WM_KEYDOWN,VK_ESCAPE,0);
+        assert(!gesture.pending&&!armed&&state==idle);
+        show();
+    }
+    puts("Native panel: settings, appearances, Wire, paused direct recording, screenshot and Esc passed");
+    auto sample=CreateWindowExW(0,L"STATIC",L"HoldShot test",WS_POPUP|WS_VISIBLE|SS_CENTER,30,30,320,240,nullptr,nullptr,instance,nullptr);
+    assert(sample);
+    RECT rect{};assert(GetWindowRect(sample,&rect));
+    Target locked{sample,GetCurrentProcessId(),rect,{}};
+    assert(locked.select(rect));
+    Movie clip;
+    clip.worker=std::thread(&Movie::run,&clip,win,rect,locked);
+    auto start=GetTickCount64(),stopAt=start+10000;
+    bool done=false;
+    while(!done&&GetTickCount64()-start<20000){
+        MSG msg;
+        while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
+            if(msg.message==BeginMsg)stopAt=GetTickCount64()+900;
+            else if(msg.message==DoneMsg)done=true;
+            else DispatchMessageW(&msg);
+        }
+        if(GetTickCount64()>=stopAt)clip.stop=true;
+        SetWindowTextW(sample,std::to_wstring(GetTickCount64()).c_str());
+        Sleep(20);
+    }
+    assert(done);
+    clip.worker.join();
+    if(!clip.completed||!clip.error.empty())fwprintf(stderr,L"Movie: %ls\n",clip.error.c_str());
+    assert(clip.completed&&clip.error.empty()&&std::filesystem::file_size(clip.file)>1000);
+    refreshRecent();syncUI();assert(ui.recent[0].path==clip.file);
+    puts("Windows locked window MP4 save and recent file lookup passed");
+    DestroyWindow(sample);DestroyWindow(win);disposeBuffer();
+}
 int main(int argc,char** argv){
  ULONG_PTR token=0;Gdiplus::GdiplusStartupInput input;
  assert(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok);
@@ -95,6 +155,7 @@ int main(int argc,char** argv){
   huge=data;huge.resize(16777217);assert(!Relay::png(huge));
   assert(Relay::decodeImage(data));
   assert(!Relay::capture("work/transfer-test/incoming.mp4"));
+  if(argc==2&&!strcmp(argv[1],"--test-panel"))panelTest();
   if(argc==2&&!strcmp(argv[1],"--test-clipboard")){guideTest();clipboardTest();}
   fs::remove_all(Relay::root);
  }

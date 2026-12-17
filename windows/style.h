@@ -57,11 +57,10 @@ void render(HDC dc){
     if(!repaint)return;
     repaint=false;
     {Surface painter(buffer,scale);scene(painter,ui);}
-    DrawIconEx(buffer,u(18),u(14),icon,u(50),u(50),0,nullptr,DI_NORMAL);
     GdiFlush();
     if(surfaceBits)for(int i=0;i<u(W)*u(H);i++){
         DWORD rgb=surfaceBits[i]&0xffffff;
-        surfaceBits[i]=rgb==0x11151b ? 0xd90e1217 : rgb|0xff000000;
+        surfaceBits[i]=rgb|0xff000000;
     }
 }
 void refreshUI(){
@@ -74,6 +73,39 @@ void layoutUI(){
         SetWindowPos(b,nullptr,u(a.x),u(a.y),u(a.x+a.w)-u(a.x),u(a.y+a.h)-u(a.y),SWP_NOZORDER|SWP_NOACTIVATE);
     }
     disposeBuffer();refreshUI();
+}
+void applyTheme(){
+    DWORD light=1,n=sizeof(light);
+    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                 L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&n);
+    ui.dark=ui.theme==2||(ui.theme==0&&!light);
+    BOOL dark=ui.dark;
+    DwmSetWindowAttribute(win,20,&dark,sizeof(dark));
+    refreshUI();
+}
+void refreshRecent(){
+    if(state!=idle)return; // Never list an in-progress MP4.
+    ui.recent[0]={};ui.recent[1]={};
+    for(bool video:{false,true}){
+        auto dir=folder(video?FOLDERID_Videos:FOLDERID_Pictures);
+        if(dir.empty())continue;
+        WIN32_FIND_DATAW data{};
+        auto pattern=dir+(video?L"\\HoldShot *.mp4":L"\\HoldShot *.png");
+        HANDLE search=FindFirstFileW(pattern.c_str(),&data);
+        if(search==INVALID_HANDLE_VALUE)continue;
+        do{
+            if(data.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_REPARSE_POINT))continue;
+            if(!data.nFileSizeHigh&&!data.nFileSizeLow)continue;
+            const auto ft=data.ftLastWriteTime;
+            uint64_t stamp=(uint64_t(ft.dwHighDateTime)<<32)|ft.dwLowDateTime;
+            if(stamp<=ui.recent[1].stamp)continue;
+            FILETIME local{};SYSTEMTIME t{};
+            if(!FileTimeToLocalFileTime(&ft,&local)||!FileTimeToSystemTime(&local,&t))continue;
+            wchar_t time[32];swprintf(time,32,L"%02u/%02u %02u:%02u",t.wMonth,t.wDay,t.wHour,t.wMinute);
+            ui.add({dir+L"\\"+data.cFileName,data.cFileName,time,video,stamp});
+        }while(FindNextFileW(search,&data));
+        FindClose(search);
+    }
 }
 void syncUI(){
     ui.lockWindow=lockWindow;ui.sound=sound;ui.delay=delay;ui.paused=paused;ui.busy=state!=idle;ui.saving=state==saving;
@@ -95,8 +127,20 @@ void syncUI(){
     for(int i=0;i<4;i++)SetDlgItemTextW(win,DelayStart+i,labels[i]);
     SetDlgItemTextW(win,MainToggle,ui.busy?tr(L"停止录屏",L"Stop"):paused?tr(L"开启手势",L"Enable"):tr(L"暂停手势",L"Pause"));
     SetDlgItemTextW(win,AudioSwitch,sound?tr(L"关闭系统声音和麦克风",L"Disable system audio and mic"):tr(L"开启系统声音和麦克风",L"Enable system audio and mic"));
-    SetDlgItemTextW(win,Help,ui.help?tr(L"返回设置",L"Back"):tr(L"手势帮助",L"Gestures"));
-    SetDlgItemTextW(win,HideApp,ui.help?tr(L"返回设置",L"Back"):tr(L"收起到任务栏",L"Hide to tray"));
+    SetDlgItemTextW(win,Help,tr(L"使用帮助",L"Help"));
+    SetDlgItemTextW(win,Prefs,tr(L"设置",L"Settings"));
+    SetDlgItemTextW(win,BackHome,tr(L"返回",L"Back"));
+    SetDlgItemTextW(win,LocalShots,tr(L"截图文件夹",L"Screenshots"));
+    SetDlgItemTextW(win,Inbox,tr(L"Wire 收件箱",L"Wire inbox"));
+    SetDlgItemTextW(win,CheckVersion,tr(L"检查更新",L"Check for updates"));
+    SetDlgItemTextW(win,ThemeStart,tr(L"跟随系统",L"System"));
+    SetDlgItemTextW(win,ThemeStart+1,tr(L"浅色",L"Light"));
+    SetDlgItemTextW(win,ThemeStart+2,tr(L"深色",L"Dark"));
+    SetDlgItemTextW(win,RecordOnce,ui.busy?tr(L"停止录屏",L"Stop"):tr(L"开始录屏",L"Record"));
+    SetDlgItemTextW(win,WireSwitch,ui.wireEnabled?tr(L"关闭 Wire",L"Disable Wire"):tr(L"开启 Wire",L"Enable Wire"));
+    SetDlgItemTextW(win,WirePing,tr(L"测速",L"Test connection"));
+    for(int i=0;i<2;i++)SetDlgItemTextW(win,RecentFirst+i,ui.recent[i].name.c_str());
+    SetDlgItemTextW(win,HideApp,tr(L"收起到任务栏",L"Hide to tray"));
     refreshUI();
 }
 LRESULT CALLBACK hoverControl(HWND b,UINT m,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR){

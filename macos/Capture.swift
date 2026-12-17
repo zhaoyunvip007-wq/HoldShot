@@ -259,6 +259,7 @@ enum ShotFile {
             let url = directory.appendingPathComponent(base + suffix + ".png")
             do {
                 try data.write(to:url,options:.withoutOverwriting)
+                NotificationCenter.default.post(name:RecentCapture.saved,object:url)
                 return url
             } catch CocoaError.fileWriteFileExists { count += 1 }
         }
@@ -463,5 +464,124 @@ final class InkEditor:NSView {
         let copied=ImagePromise.publish(img)
         ShotCard.show(img,file,on:window?.screen ?? NSScreen.main!,copied ? "副本已复制":"已保存副本")
         window?.close()
+    }
+}
+
+// Only explicit "Record" selections intercept input, inside our own windows.
+// The existing global hold monitor stays passive and is stopped during selection.
+final class RecordingPanel: NSPanel {
+    private final class Surface: NSView {
+        override func resetCursorRects() { addCursorRect(bounds,cursor:.crosshair) }
+    }
+    private let display: NSScreen
+    private let lockWindow: Bool
+    private let finish: (CGRect?, WindowTarget?) -> Void
+    private let guide = GuideView()
+    private let hint = NSTextField(labelWithString:"")
+    private var target: WindowTarget?
+    override var canBecomeKey: Bool { true }
+
+    init(display: NSScreen, lockWindow: Bool, finish: @escaping (CGRect?, WindowTarget?) -> Void) {
+        self.display = display
+        self.lockWindow = lockWindow
+        self.finish = finish
+        super.init(contentRect:display.frame, styleMask:.borderless, backing:.buffered, defer:false)
+        level = .screenSaver
+        isOpaque = false
+        isReleasedWhenClosed = false
+        hasShadow = false
+        backgroundColor = .black.withAlphaComponent(0.25)
+        collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace, .ignoresCycle]
+        setFrame(display.frame,display:false)
+        let root = Surface(frame:NSRect(origin:.zero,size:display.frame.size))
+        contentView = root
+        guide.frame = root.bounds
+        guide.scale = display.backingScaleFactor
+        guide.isHidden = true
+        root.addSubview(guide)
+        hint.textColor = .white
+        hint.font = .systemFont(ofSize:14,weight:.medium)
+        hint.alignment = .center
+        hint.wantsLayer = true
+        hint.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.85).cgColor
+        hint.layer?.cornerRadius = 9
+        hint.stringValue = lockWindow
+            ? tr("在目标窗口内拖动选取录屏范围   ·   Esc 取消","Drag inside a window to record   ·   Esc to cancel")
+            : tr("拖动选取录屏范围   ·   Esc 取消","Drag to select a recording area   ·   Esc to cancel")
+        let width = hint.intrinsicContentSize.width + 32
+        hint.frame = NSRect(x:root.bounds.midX-width/2,y:root.bounds.maxY-96,width:width,height:32)
+        root.addSubview(hint)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .rightMouseDown: finish(nil,nil)
+        case .keyDown where event.keyCode == 53: finish(nil,nil)
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp:
+            select(event.type,at:event.locationInWindow)
+        default: super.sendEvent(event)
+        }
+    }
+
+    func select(_ type: NSEvent.EventType, at mouse: NSPoint) {
+        let bounds = display.quartz
+        let point = CGPoint(x:bounds.minX+mouse.x,y:bounds.maxY-mouse.y)
+        switch type {
+        case .leftMouseDown:
+            target = lockWindow ? WindowTarget.at(point) : nil
+            if lockWindow && target == nil {
+                hint.stringValue = tr("请从窗口内开始拖动   ·   Esc 取消","Start inside a window   ·   Esc to cancel")
+                NSSound.beep()
+                return
+            }
+            guide.gesture.beginRecording(at:point,in:bounds)
+            guide.windowFrame = target?.frame
+            hint.isHidden = true
+            backgroundColor = .clear
+            guide.isHidden = false
+            guide.needsDisplay = true
+        case .leftMouseDragged, .leftMouseUp:
+            guard guide.gesture.phase == .drawing else { return }
+            let action = guide.gesture.move(to:point,now:0,releasing:type == .leftMouseUp)
+            switch action {
+            case .record(let rect):
+                let crop = target.map { rect.intersection($0.frame) } ?? rect
+                finish(crop.offsetBy(dx:-bounds.minX,dy:-bounds.minY),target)
+            case .cancel: finish(nil,nil)
+            default: guide.updateGuide()
+            }
+        default: break
+        }
+    }
+}
+
+struct RecentCapture: Identifiable, Sendable {
+    static let saved = Notification.Name("HoldShot.didSavePNG")
+    let url: URL
+    let date: Date
+    var id: URL { url }
+
+    static func latest(shots: URL = ShotFile.folder, movies: URL = MovieFile.folder,
+                       excluding pending: URL? = nil) -> [Self] {
+        let keys: [URLResourceKey] = [.isRegularFileKey,.contentModificationDateKey,.fileSizeKey]
+        // One movie folder. FileManager may expand /var to /private/var when listing it.
+        let excluded = pending?.lastPathComponent
+        let requested = Set(keys)
+        var newest = [Self]()
+        for (folder,ext) in [(shots,"png"),(movies,"mp4")] {
+            let files = (try? FileManager.default.contentsOfDirectory(at:folder,
+                includingPropertiesForKeys:keys,options:.skipsHiddenFiles)) ?? []
+            for url in files where url.pathExtension.lowercased() == ext && url.lastPathComponent.hasPrefix("HoldShot ") {
+                guard url.lastPathComponent != excluded, let info = try? url.resourceValues(forKeys:requested),
+                      info.isRegularFile == true, (info.fileSize ?? 0) > 0,
+                      let date = info.contentModificationDate else { continue }
+                let entry = Self(url:url,date:date)
+                let index = newest.firstIndex { date > $0.date || (date == $0.date && url.path > $0.url.path) } ?? newest.count
+                guard index < 2 else { continue }
+                newest.insert(entry,at:index)
+                if newest.count > 2 { newest.removeLast() }
+            }
+        }
+        return newest
     }
 }

@@ -100,7 +100,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
     private var sourceScreen:NSScreen?
     private var stream:SCStream?
     private var output:SCRecordingOutput?
-    private var url:URL?
+    private(set) var url:URL?
     private var hud:NSPanel?
     private let label = NSTextField(labelWithString:"")
     private let button = NSButton()
@@ -328,6 +328,12 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
                 await self.shutdown?.value
                 if !self.clips.isEmpty { try await MovieFile.attach(self.clips,to:url) }
                 try await MovieFile.finish(url,audio:!self.clips.isEmpty)
+                let hasMotionSamples = try await MovieFile.hasMultipleFrames(url)
+                guard self.token == id else { return }
+                if !hasMotionSamples {
+                    self.reset(tr("仅录到一帧，已保留文件。请检查画面或改用屏幕区域录制","Single frame saved. Check the video or try Region mode."), file:url)
+                    return
+                }
                 if self.missingAudio {
                     self.reset(tr("已保存，部分声音缺失，请检查音频设备","Saved with missing audio. Check devices."),file:url)
                     return

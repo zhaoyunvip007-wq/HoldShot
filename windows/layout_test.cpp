@@ -12,20 +12,33 @@ int main(){
  for(bool en:{false,true}) for(int dpi:{96,120,144,168,192,240,288}){
     english=en;
     auto u=[&](int v){return int(std::round(v*dpi/96.));};
-    for(auto a:controls){
-        assert(u(a.x+a.w)<=u(W)&&u(a.y+a.h)<=u(H));
-        for(auto b:controls)if(a.id!=b.id)assert(u(a.x+a.w)<=u(b.x)||u(b.x+b.w)<=u(a.x)||u(a.y+a.h)<=u(b.y)||u(b.y+b.h)<=u(a.y));
-    }
-    for(int mask=0;mask<64;mask++)for(int d:{300,400,500,700}){
-        ViewState s;s.lockWindow=mask&32;s.delay=d;s.busy=mask&1;s.saving=s.busy&&(mask&2);s.sound=mask&4;s.paused=mask&8;s.help=mask&16;s.status=L"00:05";
-        assert(allowedControl(Help,s)&&allowedControl(HideApp,s));
-        assert(allowedControl(MainToggle,s)==!s.saving);
-        assert(allowedControl(AudioSwitch,s)==(!s.saving&&!s.help));
-        for(int id:{WindowMode,RegionMode})assert(allowedControl(id,s)==(!s.busy&&!s.help));
-        assert(visibleControl(Lang,s)==!s.busy);
-        assert(visibleControl(OpenMovies,s)==!s.help);
-        assert(allowedControl(DelayStart+indexForDelay(d),s)==(!s.busy&&!s.help));
-        for(auto a:controls){s.hover=a.id;s.focus=a.id;scene(c,s);n++;}
+    for(auto page:{Page::home,Page::settings,Page::help,Page::wire}){
+        ViewState s;s.page=page;
+        s.add({L"1",L"1.png",L"10:01",false,100});
+        s.add({L"2",L"2.mp4",L"10:02",true,102});
+        s.add({L"3",L"3.png",L"10:03",false,101});
+        assert(s.recent[0].path==L"2"&&s.recent[1].path==L"3");
+        for(auto a:controls){
+            assert(u(a.x+a.w)<=u(W)&&u(a.y+a.h)<=u(H));
+            for(auto b:controls)if(a.id!=b.id&&visibleControl(a.id,s)&&visibleControl(b.id,s))
+                assert(u(a.x+a.w)<=u(b.x)||u(b.x+b.w)<=u(a.x)||u(a.y+a.h)<=u(b.y)||u(b.y+b.h)<=u(a.y));
+        }
+        for(int mask=0;mask<128;mask++)for(int d:{300,400,500,700}){
+            s.lockWindow=mask&32;s.delay=d;s.busy=mask&1;s.saving=s.busy&&(mask&2);
+            s.sound=mask&4;s.paused=mask&8;s.dark=mask&16;s.status=L"00:05";s.online=mask&64;
+            s.wireEnabled=s.online||s.paused;s.theme=mask%3;
+            assert(allowedControl(Help,s)&&allowedControl(HideApp,s));
+            assert(allowedControl(MainToggle,s)==!s.saving);
+            assert(allowedControl(AudioSwitch,s)==(!s.saving&&page==Page::settings));
+            for(int id:{WindowMode,RegionMode,DelayStart+indexForDelay(d)})
+                assert(allowedControl(id,s)==(!s.busy&&page==Page::settings));
+            assert(allowedControl(Lang,s)==!s.busy);
+            assert(visibleControl(OpenMovies,s)==(page==Page::home));
+            assert(allowedControl(RecordOnce,s)==(!s.saving&&page==Page::home));
+            assert(allowedControl(CaptureOnce,s)==(!s.busy&&page==Page::home));
+            assert(allowedControl(WirePing,s)==(s.online&&page==Page::wire));
+            for(auto a:controls)if(visibleControl(a.id,s)){s.hover=a.id;s.focus=a.id;scene(c,s);n++;}
+        }
     }
  }
  printf("Geometry and enabled-state checks passed: %d configurations\n",n);

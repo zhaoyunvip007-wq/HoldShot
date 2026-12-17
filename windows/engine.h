@@ -26,6 +26,10 @@ struct Gesture {
     void start(int a,int b,uint32_t t,int d,int slop) {
         x=a;y=b;origin=t;delay=d;threshold=slop;pending=true;locked=false;mode=held;
     }
+    void direct(int a,int b,uint32_t t,int slop,Result intent){
+        start(a,b,t,0,slop);
+        if(intent==video||intent==photo){mode=intent;locked=true;}
+    }
     Result tick(uint32_t now) {
         if(!pending) return pass;
         if(!locked) {

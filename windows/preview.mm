@@ -22,14 +22,17 @@ struct Canvas{
 int main(int argc,char**argv){@autoreleasepool{
     [NSApplication sharedApplication];
     Canvas c; c.appIcon=[[NSImage alloc] initWithContentsOfFile:[NSString stringWithUTF8String:argv[1]]];
-    for(int i=0;i<4;i++){
-        english=i>=2;
+    for(int i=0;i<8;i++){
+        english=i>=4;
         auto bmp=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nil pixelsWide:W*2 pixelsHigh:H*2 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
         auto ctx=[NSGraphicsContext graphicsContextWithBitmapImageRep:bmp];[NSGraphicsContext setCurrentContext:ctx];
         CGContextScaleCTM(ctx.CGContext,2,2);CGContextTranslateCTM(ctx.CGContext,0,H);CGContextScaleCTM(ctx.CGContext,1,-1);
         [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:ctx.CGContext flipped:YES]];
         [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0,0,W,H) xRadius:15 yRadius:15]addClip];
-        ViewState s;s.help=(i%2)==1;scene(c,s);
+        ViewState s;s.page=Page(i%4);s.dark=english;
+        s.add({L"sample",L"HoldShot 2026-12-16 12.05.10-020.png",L"12/16 12:05",false,1});
+        s.add({L"sample",L"HoldShot 2026-12-16 12.08.42-100.mp4",L"12/16 12:08",true,2});
+        scene(c,s);
         [[bmp representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:[NSString stringWithFormat:@"../preview%d.png",i] atomically:YES];
     }
 }}

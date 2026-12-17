@@ -46,6 +46,24 @@ enum MovieFile {
     }
 
     enum FileProblem: Error { case video, audio, export }
+    // Read only the first two compressed samples. A frozen source can produce
+    // a valid MP4 container with a single still frame and a nonzero duration.
+    static func hasMultipleFrames(_ url:URL) async throws -> Bool {
+        let asset = AVURLAsset(url:url)
+        guard let track = try await asset.loadTracks(withMediaType:.video).first else { throw FileProblem.video }
+        let reader = try AVAssetReader(asset:asset)
+        let output = AVAssetReaderTrackOutput(track:track,outputSettings:nil)
+        guard reader.canAdd(output) else { throw FileProblem.video }
+        reader.add(output)
+        guard reader.startReading() else { throw FileProblem.video }
+        defer { reader.cancelReading() }
+        var count = 0
+        while count < 2, let sample = output.copyNextSampleBuffer() {
+            count += CMSampleBufferGetNumSamples(sample)
+        }
+        guard count > 0, reader.status != .failed else { throw FileProblem.video }
+        return count >= 2
+    }
     // A system version can return multiple sound tracks. Mix them for players
     // which select only the first audio track. Keep the original on failure.
     static func finish(_ url:URL,audio:Bool) async throws {
