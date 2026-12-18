@@ -53,6 +53,7 @@ struct SettingsView: View {
     }
     private var wireLabel: String {
         if wire.paused { return tr("Wire 已关","Wire off") }
+        if wire.needsUnlock { return tr("Wire 待解锁","Wire locked") }
         if wire.ready {
             if wire.summary == "测速中…" { return tr("Wire 测速中…","Testing Wire…") }
             if wire.latency != "—" { return "Wire · " + wire.latency }
@@ -123,7 +124,7 @@ struct SettingsView: View {
             Button(action:wire.configure) {
                 HStack(spacing:8) {
                     dot(wireColor)
-                    Text(wire.ready ? tr("Wire 测速","Test Wire") : tr("Wire 配对…","Pair Wire…"))
+                    Text(wire.needsUnlock ? tr("解锁 Wire…","Unlock Wire…") : wire.ready ? tr("Wire 测速","Test Wire") : tr("Wire 配对…","Pair Wire…"))
                 }
             }
             .help(wire.paused ? tr("开启 Wire 并配对 Windows","Enable Wire and pair with Windows") : wireDetail)

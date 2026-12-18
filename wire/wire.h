@@ -12,6 +12,9 @@ HS* hs_new(uint64_t token,HSNotify notify);
 void hs_run(HS*,const char* ipv4,const uint8_t* psk,const char* inbox);
 void hs_stop(HS*);
 void hs_free(HS*);
+// Optional local correlation tag for a screenshot. Echoed as 4 big-endian
+// bytes in the local 104/105 callback only; never transmitted to the peer.
+int hs_send_shot(HS*,const uint8_t*,int size,uint32_t tag);
 int hs_send(HS*,int type,const uint8_t*,int size);
 #ifdef __cplusplus
 }

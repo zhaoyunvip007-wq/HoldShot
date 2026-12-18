@@ -143,8 +143,12 @@ void paint(HDC dc){
    c.g.DrawImage(&image,Gdiplus::RectF(84-w/2,68-h/2,w,h));
   }
   c.label(170,25,188,toast,12,0xdde5ed,0,false);c.label(365,25,24,L"×",18,0xffffff,1,false);
-  c.box(168,44,218,36,10,relayButton?0x22e3b5:0x25323a);
-  c.label(168,62,218,relayButton?L"发送到 Mac":L"Wire · "+Relay::summary,13,relayButton?0x11151b:0xb0beca,1,true);
+  const bool clickable=!Relay::shot.delivered&&!Relay::shot.pending;
+  auto label=Relay::shot.delivered?tr(L"Mac 已接收",L"Received by Mac"):
+             Relay::shot.pending?tr(L"发送中…",L"Sending…"):
+             Relay::ready()?tr(L"发送到 Mac",L"Send to Mac"):tr(L"连接 Mac…",L"Connect to Mac…");
+  c.box(168,44,218,36,10,clickable?0x22e3b5:0x25323a);
+  c.label(168,62,218,label,13,clickable?0x11151b:0xb0beca,1,true);
   const wchar_t* labels[]={L"钉屏",L"OCR",L"标注",L"定位"};
   for(int i=0;i<4;i++)c.label(168+55*i,104,54,labels[i],13,0xf4f8fb,1,true);
  }

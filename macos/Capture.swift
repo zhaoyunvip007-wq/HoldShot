@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ScreenCaptureKit
 
 extension NSScreen {
@@ -342,7 +343,102 @@ private final class DragPreview:NSImageView,NSDraggingSource {
     func draggingSession(_ session:NSDraggingSession,sourceOperationMaskFor context:NSDraggingContext)->NSDragOperation{.copy}
 }
 
+private final class ShotActionButton:NSButton {
+    override func acceptsFirstMouse(for event:NSEvent?)->Bool {true}
+}
+
 final class ShotCard:NSVisualEffectView {
+    private enum SendState {case idle, prompting, connecting, sending, delivered}
+    private var stateOfSend=SendState.idle
+    private var wireObserver:AnyCancellable?
+    private var sendButton:NSButton!
+    private var connectionLimit:DispatchWorkItem?
+    private var pendingEpoch:UInt64=0
+    private var manual=false
+    private var currentCard:Bool {window != nil && window === Self.current}
+    private func updateAction(){
+        guard currentCard else{return}
+        if stateOfSend == .connecting {
+            if bridge.paused || pendingEpoch != bridge.connectionEpoch{
+                finishSend(tr("连接中断，未发送","Disconnected · not sent"))
+            }else if bridge.ready{submitScreenshot()}
+            return
+        }
+        guard stateOfSend == .idle else{return}
+        sendButton.isEnabled=true
+        if bridge.ready{
+            manual=false
+            sendButton.title=tr("发送到 Windows","Send to Windows")
+        }else if bridge.paused{
+            sendButton.title=tr("开启 Wire 并发送","Enable Wire & send")
+        }else if bridge.needsUnlock{
+            sendButton.title=tr("解锁并发送到 Windows","Unlock & send to Windows")
+        }else if bridge.trusted==nil && bridge.session==nil{
+            sendButton.title=tr("配对并发送…","Pair & send…")
+        }else if manual && bridge.session==nil{
+            sendButton.title=tr("输入 Windows IP 并发送…","Enter Windows IP & send…")
+        }else{
+            sendButton.title=tr("连接并发送到 Windows","Connect & send to Windows")
+        }
+    }
+    private func finishSend(_ text:String,delivered:Bool=false){
+        connectionLimit?.cancel();connectionLimit=nil
+        guard currentCard else{return}
+        status.stringValue=text
+        stateOfSend=delivered ? .delivered:.idle
+        if delivered{sendButton.title=tr("Windows 已接收","Received by Windows");sendButton.isEnabled=false}
+        else{updateAction()}
+        expire()
+    }
+    private func submitScreenshot(){
+        guard currentCard,bridge.ready else{return}
+        connectionLimit?.cancel();connectionLimit=nil
+        stateOfSend = .sending
+        sendButton.isEnabled=false
+        sendButton.title=tr("发送中…","Sending…")
+        status.stringValue=tr("等待 Windows 确认","Waiting for Windows")
+        guard fits(image.width,image.height) else{
+            finishSend(tr("图片太大，请缩小选区","Image too large"));return
+        }
+        // The preview owns the selected pixels. Never re-read a later clipboard or
+        // reject a valid selection because its PNG file exceeds the file limit.
+        let queued=bridge.sendPixels(image){[weak self] result in
+            switch result{
+            case .accepted:self?.finishSend(tr("发送成功","Delivered"),delivered:true)
+            case .rejected:self?.finishSend(tr("对端未接收，请重试","Rejected · retry"))
+            case .interrupted:self?.finishSend(tr("连接中断，未确认接收","Delivery unconfirmed"))
+            }
+        }
+        if !queued{finishSend(tr("发送失败，请重试","Could not send · retry"))}
+    }
+    private func sendScreenshot(){
+        guard currentCard else{return}
+        if stateOfSend == .connecting{
+            finishSend(tr("已取消发送","Send cancelled"));return
+        }
+        guard stateOfSend == .idle else{return}
+        timer?.cancel()
+        if bridge.ready{submitScreenshot();return}
+        stateOfSend = .prompting
+        sendButton.isEnabled=false
+        let epoch=bridge.connectionEpoch
+        guard bridge.prepareScreenshot(manual:manual),currentCard,epoch==bridge.connectionEpoch else{
+            finishSend(tr("未发送，请重试","Not sent · retry"));return
+        }
+        if bridge.ready{submitScreenshot();return}
+        stateOfSend = .connecting
+        pendingEpoch=epoch
+        sendButton.isEnabled=true
+        sendButton.title=tr("取消发送","Cancel send")
+        status.stringValue=tr("正在连接 Windows…","Connecting…")
+        let limit=DispatchWorkItem{[weak self] in
+            guard let self,self.currentCard,self.stateOfSend == .connecting else{return}
+            self.manual=true
+            self.finishSend(tr("未连接，请检查 Win 端 Wire","Check Wire on Windows"))
+        }
+        connectionLimit=limit
+        DispatchQueue.main.asyncAfter(deadline:.now()+(bridge.trusted == nil ? 60:8),execute:limit)
+    }
     static var current:NSPanel?
     static var pins=[NSPanel]()
     var file:URL!
@@ -366,18 +462,21 @@ final class ShotCard:NSVisualEffectView {
         card.status.font = .systemFont(ofSize:12,weight:.medium);card.status.stringValue=message
         card.status.lineBreakMode = .byTruncatingTail;card.addSubview(card.status)
         for (i,name) in ["发送到 Windows","钉屏","OCR","标注","定位","×"].enumerated(){
-            let button=NSButton(title:name,target:card,action:#selector(action(_:)))
+            let button=ShotActionButton(title:name,target:card,action:#selector(action(_:)))
             button.tag=i;button.bezelStyle = .rounded;button.font = .systemFont(ofSize:12)
             button.frame=i==0 ? NSRect(x:165,y:57,width:216,height:36) : i==5 ? NSRect(x:349,y:96,width:34,height:28):NSRect(x:165+(i-1)*54,y:16,width:54,height:32)
-            if i==0{button.isEnabled=bridge.ready;button.bezelColor = .systemTeal}
+            if i==0{card.sendButton=button;button.bezelColor = .systemTeal}
             card.addSubview(button)
         }
         card.addTrackingArea(NSTrackingArea(rect:card.bounds,options:[.activeAlways,.mouseEnteredAndExited,.inVisibleRect],owner:card))
         let panel=floatingPanel(rect,card);panel.hasShadow=true;panel.ignoresMouseEvents=false
-        current=panel;card.expire()
+        current=panel
+        card.wireObserver=bridge.objectWillChange.receive(on:DispatchQueue.main).sink{[weak card] _ in card?.updateAction()}
+        card.updateAction();card.expire()
     }
     func expire(){
         timer?.cancel()
+        guard stateOfSend == .idle || stateOfSend == .delivered else{return}
         let item=DispatchWorkItem{[weak self] in
             guard let self,let panel=self.window,ShotCard.current===panel else{return}
             if panel.frame.contains(NSEvent.mouseLocation){self.expire();return}
@@ -389,7 +488,7 @@ final class ShotCard:NSVisualEffectView {
     override func mouseExited(with event:NSEvent){expire()}
     @objc func action(_ b:NSButton){
         switch b.tag {
-        case 0:status.stringValue=bridge.sendFile(file) ? "等待接收确认":"未连接"
+        case 0:sendScreenshot()
         case 1:
             let size=CGSize(width:image.width,height:image.height)
             let factor=min(1,600/size.width,500/size.height)

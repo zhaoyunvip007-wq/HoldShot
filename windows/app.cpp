@@ -23,7 +23,7 @@ wstring savedPath;
 HFONT normal;
 HICON icon;
 constexpr UINT versionQuery=WM_APP+20;
-constexpr LRESULT buildNumber=30200;
+constexpr LRESULT buildNumber=30202;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 Gesture gesture;
@@ -68,9 +68,9 @@ void update(){
 void message(wstring s,int duration=2100,wstring file={},bool autoAllowed=false);
 #include "card.h"
 void message(wstring s,int duration,wstring file,bool autoAllowed){
-    toast=s;savedPath=file;
+    Relay::shot.reset();toast=s;savedPath=file;
     bool automatic=false;relayButton=!file.empty()&&relayReady(automatic);
-    if(autoAllowed&&relayButton&&automatic&&file.size()>4&&file.substr(file.size()-4)==L".png"&&relaySend(file)){
+    if(autoAllowed&&relayButton&&automatic&&file.size()>4&&file.substr(file.size()-4)==L".png"&&Relay::capture(file,true)){
         relayButton=false;toast=tr(L"已发送，等待确认",L"Screenshot queued");
     }
     auto style=GetWindowLongPtrW(notice,GWL_EXSTYLE);
@@ -298,7 +298,14 @@ LRESULT CALLBACK pane(HWND h,UINT m,WPARAM w,LPARAM l){
                 if(y<40){if(x>356)ShowWindow(h,SW_HIDE);return 0;}
                 if(x<164)return 0;
                 if(y<84){
-                    if(relayButton)message(relaySend(savedPath)?L"等待确认":L"发送失败");
+                    if(Relay::shot.pending||Relay::shot.delivered)return 0;
+                    if(!Relay::ready()){
+                        show();navigate(Page::wire);
+                        Relay::cardFeedback(tr(L"连接后点击发送",L"Connect, then send"));
+                    }else{
+                        bool queued=Relay::capture(savedPath,true);
+                        Relay::cardFeedback(queued?tr(L"等待 Mac 确认",L"Waiting for Mac"):tr(L"发送失败，请重试",L"Could not send · Retry"));
+                    }
                     return 0;
                 }
                 if(x<332){
@@ -507,7 +514,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
                 drawGuide();
         }
         if(w==2)barUpdate();
-        if(w==7){POINT pt;RECT rc;GetCursorPos(&pt);GetWindowRect(notice,&rc);if(Card::active()&&PtInRect(&rc,pt))return 0;KillTimer(win,7);ShowWindow(notice,SW_HIDE);}
+        if(w==7){POINT pt;RECT rc;GetCursorPos(&pt);GetWindowRect(notice,&rc);if(Card::active()&&(Relay::shot.pending||PtInRect(&rc,pt)))return 0;KillTimer(win,7);ShowWindow(notice,SW_HIDE);}
         return 0;
     case Take:
         clearGuide();

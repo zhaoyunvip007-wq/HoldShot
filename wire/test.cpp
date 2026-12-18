@@ -3,7 +3,8 @@
 #include <cassert>
 #include <algorithm>
 using namespace std;
-atomic_int up{},ack{},received{},bench{};
+atomic_int up{},ack{},received{},bench{},confirmed{},rejected{};
+atomic_bool refuse{};
 B keys[2],codes[2],image;
 int event(uint64_t i,int kind,const uint8_t* p,int n){
  B b;if(n)b.assign(p,p+n);
@@ -11,11 +12,11 @@ int event(uint64_t i,int kind,const uint8_t* p,int n){
  case 100:codes[i]=b;break;
  case 101:keys[i]=b;break;
  case 102:++up;break;
- case 104:++ack;break;
- case 105:abort();
+ case 104:if(n){assert(n==4&&get(p)==12345);++confirmed;}++ack;break;
+ case 105:assert(n==4&&get(p)==67890);++rejected;break;
  case 106:assert(n==8&&get(p)<=get(p+4));++bench;break;
  case 16:assert(b==B({'o','k'}));++received;break;
- case 17:assert(b==image);++received;break;
+ case 17:assert(b==image);if(refuse)return 0;++received;break;
  case 33:{auto path=string(b.begin(),b.end());ifstream f(path,ios::binary);B saved((istreambuf_iterator<char>(f)),{});assert(saved==image);f.close();fs::remove(path);++received;break;}
  }
  return 1;
@@ -51,6 +52,12 @@ int main(){
    assert(hs_send(&a,17,image.data(),image.size()));assert(hs_send(&b,17,image.data(),image.size()));
   }
   until(ack,209);assert(received==209);
+  confirmed=rejected=0;
+  assert(hs_send(&a,16,(uint8_t*)"ok",2));
+  assert(hs_send_shot(&a,image.data(),image.size(),12345));
+  until(confirmed,1);until(ack,211);assert(received==211);
+  refuse=true;assert(hs_send_shot(&a,image.data(),image.size(),67890));
+  until(rejected,1);refuse=false;assert(received==211);
   hs_stop(&a);hs_stop(&b);server.join();client.join();
  }
  puts("Paired, reconnected, rejected wrong key, text + lossless pixels + chunked file passed");

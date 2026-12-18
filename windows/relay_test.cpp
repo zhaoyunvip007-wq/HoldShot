@@ -140,6 +140,16 @@ int main(int argc,char** argv){
  assert(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok);
  {
   assert(parseTag(R"({"tag_name":"v3.0.4"})")==30004&&parseTag("{}")==0);
+  Relay::ShotReceipt tracker;
+  auto receipt=[](uint32_t id){Relay::Bytes bytes(4);id=htonl(id);memcpy(bytes.data(),&id,4);return bytes;};
+  auto old=receipt(tracker.begin());tracker.reset();
+  auto current=receipt(tracker.begin());
+  assert(!tracker.accept({},true)&&!tracker.accept(old,true));
+  assert(tracker.accept(current,false)&&!tracker.delivered&&!tracker.pending);
+  auto retry=receipt(tracker.begin());
+  assert(tracker.accept(retry,true)&&tracker.delivered&&!tracker.pending);
+  assert(!tracker.accept(retry,false)&&tracker.delivered);
+  puts("Card receipt correlation, replacement, rejection and retry passed");
   namespace fs=std::filesystem;
   Relay::root=fs::absolute("work")/Relay::unique();
   fs::create_directories(Relay::root);

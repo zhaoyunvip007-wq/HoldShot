@@ -189,7 +189,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         refresh()
         if !CommandLine.arguments.contains("--login") { show() }
         NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main){_ in
-            if !bridge.paused{bridge.stop();bridge.start()}
+            bridge.resumeAfterWake()
         }
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool {

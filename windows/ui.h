@@ -160,7 +160,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
         segment(ThemeStart+1,337,298,91,tr(L"浅色",L"Light"),s.theme==1);
         segment(ThemeStart+2,428,298,91,tr(L"深色",L"Dark"),s.theme==2);
         text(48,369,155,tr(L"检查更新",L"Check for updates"),13,accent);
-        text(216,369,145,L"3.2.0" HOLDSHOT_SUFFIX,12,muted,1);
+        text(216,369,145,L"3.2.2" HOLDSHOT_SUFFIX,12,muted,1);
         text(419,369,95,tr(L"退出",L"Quit"),13,red,2);
     }else if(s.page==Page::wire){
         center(79,L"HoldShot Wire",23,ink,true);center(123,wire,15,s.online?green:muted,true);

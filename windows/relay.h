@@ -54,8 +54,32 @@ bool png(const Bytes& b){
  auto w=num(16),h=num(20);return w&&h&&w<=8192&&h<=8192&&w*h<=32000000;
 }
 
+// One visible card, one local receipt tag. A new capture detaches the
+// previous card even if its ACK arrives later on the same connection.
+struct ShotReceipt {
+ uint32_t serial=0,pending=0;
+ bool delivered=false;
+ void reset(){pending=0;delivered=false;}
+ uint32_t begin(){if(++serial==0)++serial;return pending=serial;}
+ bool accept(const Bytes& data,bool success){
+  if(!pending||data.size()!=4)return false;
+  uint32_t id;memcpy(&id,data.data(),4);
+  if(ntohl(id)!=pending)return false;
+  pending=0;delivered=success;return true;
+ }
+} shot;
+void cardFeedback(const wchar_t* msg){
+ toast=msg;
+ if(win&&notice&&IsWindowVisible(notice)){
+  SetTimer(win,7,7000,nullptr);InvalidateRect(notice,nullptr,FALSE);
+ }
+}
 void status(wstring msg){ui.wire=summary=msg;bool changed=ui.online!=online||ui.wireEnabled!=enabled;
  ui.online=online;ui.wireEnabled=enabled;
+ if(!ready()&&shot.pending){
+  shot.reset();cardFeedback(tr(L"连接中断，未确认接收",L"Delivery unconfirmed"));
+ }
+ if(changed&&notice)InvalidateRect(notice,nullptr,FALSE);
  if(win&&changed)syncUI();else refreshUI();}
 Bytes rawImage(Gdiplus::Bitmap& bmp){
  auto w=bmp.GetWidth(),h=bmp.GetHeight();
@@ -70,10 +94,18 @@ void submit(int type,const Bytes& b){
  if(!ready()||!hs_send(endpoint,type,b.data(),int(b.size())))throw 1;
  status(L"等待 Mac 确认");
 }
-bool capture(const fs::path& p){
+bool capture(const fs::path& p,bool tracked=false){
  try{
   if(!ready()||!plain(p)||!fs::is_regular_file(p))return false;
-  if(p.extension()==L".png"){Gdiplus::Bitmap bmp(p.c_str());submit(17,rawImage(bmp));}
+  if(p.extension()==L".png"){
+   Gdiplus::Bitmap bmp(p.c_str());auto raw=rawImage(bmp);
+   if(!tracked)submit(17,raw);
+   else{
+    if(shot.pending||shot.delivered)return false;
+    if(!hs_send_shot(endpoint,raw.data(),int(raw.size()),shot.begin())){shot.reset();return false;}
+    status(L"等待 Mac 确认");
+   }
+  }
   else if(p.extension()==L".mp4"){auto path=p.u8string();submit(32,Bytes(path.begin(),path.end()));}
   else return false;
   return true;
@@ -235,8 +267,11 @@ int receive(Event& e){
   swprintf(t,48,L"P50 %.2f · P95 %.2f ms",ntohl(values[0])/1000.,ntohl(values[1])/1000.);
   ui.rtt=L"100 RTT";status(t);break;
  }
- case 104:status(L"Mac 已接收");break;
- case 105:status(L"对端未接收");break;
+ case 104:case 105:{
+  const bool accepted=e.kind==104;
+  if(shot.accept(b,accepted))cardFeedback(accepted?tr(L"Mac 已接收",L"Received by Mac"):tr(L"对端未接收，请重试",L"Rejected · retry"));
+  status(accepted?L"Mac 已接收":L"对端未接收");break;
+ }
  case 16:{if(std::find(b.begin(),b.end(),0)!=b.end()||!pasteText(b))return 0;status(L"已收到文字");break;}
  case 17:{
   lastFile.clear();lastImage.clear();

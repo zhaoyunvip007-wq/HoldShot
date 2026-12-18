@@ -1,5 +1,6 @@
 import Cocoa
 import Carbon
+import Security
 private let fm=FileManager.default
 private let prefs=UserDefaults.standard
 private var key:EventHotKeyRef?
@@ -31,13 +32,43 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
  var address=""
  var reconnectDelay=2.0
  var userPair=false
- var trusted:Data?
+ private(set) var trusted:Data?
+ @Published private(set) var needsUnlock=false
  private var identity:[String:Any] { [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"HoldShot.Wire.v4",kSecAttrAccount as String:"Windows"] }
- func loadKey()->Data? {
-  var q=identity;q[kSecReturnData as String]=true
+ // Existing Wire items use the Mac file-based login keychain. Background
+ // launches must never present an ACL dialog. Leave the keychain, its access
+ // rules, and the process's previous interaction setting unchanged.
+ private func readKey(_ query:[String:Any],interactive:Bool)->(OSStatus,Data?){
+  var previous:DarwinBoolean=false
+  if !interactive {
+   guard SecKeychainGetUserInteractionAllowed(&previous)==errSecSuccess,
+         SecKeychainSetUserInteractionAllowed(false)==errSecSuccess else{
+    return (errSecInteractionNotAllowed,nil)
+   }
+  }
+  defer { if !interactive { SecKeychainSetUserInteractionAllowed(previous.boolValue) } }
   var result:CFTypeRef?
-  guard SecItemCopyMatching(q as CFDictionary,&result)==errSecSuccess,let data=result as? Data,data.count==32 else{return nil}
-  return data
+  let status=SecItemCopyMatching(query as CFDictionary,&result)
+  return (status,result as? Data)
+ }
+ #if WIRE_WAKE_TEST
+ var simulatedShot:((UInt32,Data)->Bool)?
+ var simulatedRead:((Bool)->(OSStatus,Data?))?
+ #endif
+ private func loadKey(interactive:Bool){
+  var q=identity;q[kSecReturnData as String]=true
+  let result:(OSStatus,Data?)
+  #if WIRE_WAKE_TEST
+  result=simulatedRead!(interactive)
+  #else
+  result=readKey(q,interactive:interactive)
+  #endif
+  if result.0==errSecSuccess,let data=result.1,data.count==32 {
+   trusted=data;needsUnlock=false
+  }else{
+   trusted=nil
+   needsUnlock=result.0 != errSecItemNotFound
+  }
  }
  func saveKey(_ data:Data)->Bool {
   var q=identity;q[kSecValueData as String]=data;q[kSecAttrAccessible as String]=kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -132,7 +163,18 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
   guard let image=NSBitmapImageRep(data:data)?.cgImage else{return false}
   return sendPixels(image)
  }
- func sendPixels(_ image:CGImage)->Bool {
+ // Only a matching authenticated peer acknowledgement completes a screenshot.
+ enum Delivery {case accepted, rejected, interrupted}
+ private var nextTag:UInt32=0
+ private var deliveries=[UInt32:(Delivery)->Void]()
+ private(set) var connectionEpoch:UInt64=0
+ private func interruptDeliveries(){
+  connectionEpoch &+= 1
+  let outstanding=deliveries
+  deliveries.removeAll()
+  for callback in outstanding.values{callback(.interrupted)}
+ }
+ func sendPixels(_ image:CGImage,completion:((Delivery)->Void)?=nil)->Bool {
   let w=image.width,h=image.height
   guard fits(w,h) else{return false}
   var raw=Data(count:16+w*h*4)
@@ -141,7 +183,19 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
    guard let ctx=CGContext(data:p.baseAddress!+16,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGBitmapInfo.byteOrder32Little.rawValue|CGImageAlphaInfo.premultipliedFirst.rawValue) else{return false}
    ctx.draw(image,in:CGRect(x:0,y:0,width:w,height:h));return true
   }
-  return drawn && submit(17,raw)
+  guard drawn,ready else{return false}
+  guard let completion else{return submit(17,raw)}
+  repeat { nextTag &+= 1 } while nextTag==0 || deliveries[nextTag] != nil
+  let tag=nextTag
+  #if WIRE_WAKE_TEST
+  let sent=simulatedShot?(tag,raw) ?? false
+  #else
+  guard let session else{return false}
+  let sent=raw.withUnsafeBytes{hs_send_shot(session,$0.bindMemory(to:UInt8.self).baseAddress,Int32(raw.count),tag) != 0}
+  #endif
+  if sent{deliveries[tag]=completion}
+  status(sent ? "等待 Windows 确认":"发送队列已满")
+  return sent
  }
  @objc func send(){
   guard ready else{status("Wire 未连接");return}
@@ -169,8 +223,12 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
    let tail=Double(data.suffix(4).reduce(0){$0*256+Int($1)})/1000
    latency=String(format:"P50 %.2f · P95 %.2f ms",median,tail)
    status("100 次")
-  case 104: status("Windows 已接收")
-  case 105: status("对端未接收")
+  case 104,105:
+   if data.count==4{
+    let tag=data.reduce(UInt32(0)){($0 << 8) | UInt32($1)}
+    deliveries.removeValue(forKey:tag)?(event==104 ? .accepted:.rejected)
+   }
+   status(event==104 ? "Windows 已接收":"对端未接收")
   case 16:
    guard let text,!text.isEmpty,!text.contains("\0") else{return 0}
    let pb=NSPasteboard.general;pb.clearContents();return pb.setString(text,forType:.string) ? 1:0
@@ -194,11 +252,12 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
   services.append(service);service.delegate=self;service.resolve(withTimeout:6)
  }
  func netServiceBrowser(_ browser:NetServiceBrowser,didRemove service:NetService,moreComing:Bool){
+  guard browser===self.browser else{return}
   services.removeAll{$0==service}
   if device==service.name && !peer{address="";device=""}
  }
  func netServiceDidResolveAddress(_ sender:NetService){
-  guard !paused,!peer,session==nil,sender.port==49384 else{return}
+  guard !paused,!peer,session==nil,services.contains(where:{$0 === sender}),sender.port==49384 else{return}
   for a in sender.addresses ?? [] {
    var buf=[CChar](repeating:0,count:Int(NI_MAXHOST))
    let valid=a.withUnsafeBytes{p->Bool in
@@ -228,6 +287,7 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
    DispatchQueue.main.async{
     hs_free(OpaquePointer(bitPattern:opaque))
     guard self.generation==token else{return}
+    self.interruptDeliveries()
     self.session=nil;self.peer=false;self.userPair=false;self.latency="—";self.status("连接断开")
     if self.trusted != nil{
       DispatchQueue.main.asyncAfter(deadline:.now()+self.reconnectDelay){
@@ -238,18 +298,47 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
    }
   }
  }
+ // Only explicit clicks can reach the interactive Keychain request.
+ private func unlockForAction()->Bool{
+  guard needsUnlock else{return true}
+  loadKey(interactive:true)
+  guard !needsUnlock else{status("点按解锁 Wire");return false}
+  startDiscovery()
+  return true
+ }
+ func prepareScreenshot(manual:Bool)->Bool{
+  if paused{toggle()}
+  guard unlockForAction() else{return false}
+  if ready || session != nil{return true}
+  if trusted == nil || manual{
+   return requestConnection(manual:manual)
+  }
+  if !address.isEmpty{connect()}
+  else if browser==nil{startDiscovery()}
+  return true
+ }
  @objc func configure(){
   if paused{toggle()}
+  if needsUnlock{
+   guard unlockForAction(),trusted==nil else{return}
+  }
   if peer{if submit(1,Data()){status("测速中…")};return}
-  if address.isEmpty{
+  _ = requestConnection(manual:false)
+ }
+ private func requestConnection(manual:Bool)->Bool{
+  guard session==nil else{return true}
+  if manual || address.isEmpty{
    let a=NSAlert();a.messageText="Windows IPv4";a.informativeText="请先在 Windows 开启 Wire。也可以等待局域网自动发现。"
-   let field=NSTextField(frame:NSRect(x:0,y:0,width:260,height:24));a.accessoryView=field
+   let field=NSTextField(frame:NSRect(x:0,y:0,width:260,height:24));a.accessoryView=field;field.stringValue=address;a.window.initialFirstResponder=field
    a.addButton(withTitle:"连接");a.addButton(withTitle:"取消")
    var addr=in_addr()
-   guard a.runModal() == .alertFirstButtonReturn,inet_pton(AF_INET,field.stringValue,&addr)==1 else{return}
+   let epoch=connectionEpoch
+   guard a.runModal() == .alertFirstButtonReturn,epoch==connectionEpoch,!paused,
+         inet_pton(AF_INET,field.stringValue,&addr)==1 else{return false}
+   if ready || session != nil{return true}
    address=field.stringValue;device=address
   }
-  userPair=true;connect()
+  userPair=trusted==nil;connect();return session != nil
  }
  @objc func forget(){
   let a=NSAlert();a.messageText="解除 Wire 配对？";a.informativeText="也需要在 Windows 端解除配对。";a.addButton(withTitle:"取消");a.addButton(withTitle:"解除")
@@ -258,8 +347,12 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
  }
  func start(){
   guard prefs.bool(forKey:"wireEnabled"),paused else{return}
-  paused=false;trusted=loadKey();status("搜索局域网…")
-  browser=NetServiceBrowser();browser?.delegate=self;browser?.searchForServices(ofType:"_holdshot._tcp.",inDomain:"local.")
+  paused=false
+  loadKey(interactive:false)
+  startDiscovery()
+  #if WIRE_WAKE_TEST
+  return
+  #else
   var spec=EventTypeSpec(eventClass:OSType(kEventClassKeyboard),eventKind:UInt32(kEventHotKeyPressed))
   let h=InstallEventHandler(GetApplicationEventTarget(),{ _,event,_ in
    guard let event=event else{return OSStatus(eventNotHandledErr)}
@@ -269,12 +362,33 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
    return noErr
   },1,&spec,nil,&handler)
   if h==noErr{_ = RegisterEventHotKey(UInt32(kVK_ANSI_S),UInt32(controlKey | optionKey),EventHotKeyID(signature:0x434c4950,id:1),GetApplicationEventTarget(),0,&key)}
+  #endif
 
  }
- func stop(){
-  generation &+= 1;paused=true;peer=false;userPair=false;latency="—"
+ private func startDiscovery(){
+  guard !paused,!needsUnlock else{status("点按解锁 Wire");return}
+  status("搜索局域网…")
+  #if !WIRE_WAKE_TEST
+  browser=NetServiceBrowser();browser?.delegate=self;browser?.searchForServices(ofType:"_holdshot._tcp.",inDomain:"local.")
+  #endif
+ }
+ // Waking invalidates sockets and Bonjour results, not the user's trust
+ // decision. Do not start a new pairing or touch Keychain on this path.
+ func resumeAfterWake(){
+  guard !paused,!needsUnlock else{return}
+  disconnect()
+  startDiscovery()
+ }
+ private func disconnect(){
+  interruptDeliveries()
+  generation &+= 1;peer=false;userPair=false;latency="—";reconnectDelay=2
   if let session{hs_stop(session)};session=nil
   browser?.stop();browser=nil;services.forEach{$0.stop()};services=[];address="";device=""
+ }
+ func stop(){
+  paused=true
+  disconnect()
+  trusted=nil;needsUnlock=false
   if let k=key{UnregisterEventHotKey(k);key=nil}
   if let h=handler{RemoveEventHandler(h);handler=nil}
 
@@ -299,7 +413,7 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
    add("打开录屏收件夹",#selector(openInbox))
    add("解除配对…",#selector(forget))
   }
-  add("Wire 配对 / 测速…",#selector(configure))
+  add(needsUnlock ? tr("解锁 Wire…","Unlock Wire…") : "Wire 配对 / 测速…",#selector(configure))
  }
 }
 let bridge=Bridge()

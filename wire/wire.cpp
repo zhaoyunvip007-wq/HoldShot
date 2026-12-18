@@ -60,7 +60,7 @@ static uint32_t crc(const B& b){
   for(int j=0;j<8;j++)v=(v>>1)^((v&1)?0x82f63b78u:0);table[i]=v;}});
  uint32_t v=~0u;for(auto c:b)v=table[(v^c)&255]^(v>>8);return ~v;
 }
-struct Packet{int type;uint32_t id;B data;};
+struct Packet{int type;uint32_t id;B data;uint32_t tag=0;};
 static B frame(Packet p){
  B b={'H','S',4,uint8_t(p.type)};put(b,p.id);put(b,p.data.size());put(b,crc(p.data));
  b.insert(b.end(),p.data.begin(),p.data.end());return b;
@@ -163,7 +163,8 @@ void HS::loop(fs::path inbox){
  std::deque<Packet> replies;
  B out,in(16);size_t sent=0,got=0;
  uint32_t serial=1,film=0,receiving=0;
- std::map<uint32_t,Clock::time_point> pending;
+ struct Pending {Clock::time_point sentAt;uint32_t tag;};
+ std::map<uint32_t,Pending> pending;
  std::ifstream src;
  uint64_t left=0,expected=0;
  struct Partial{fs::path path;~Partial(){std::error_code e;if(!path.empty())fs::remove(path,e);}} partial;
@@ -174,7 +175,7 @@ void HS::loop(fs::path inbox){
  replies.push_back({1,0,{}});
  ready=true;emit(102);
  while(!stopped){
-  if(!pending.empty())check(Clock::now()-pending.begin()->second<30s);
+  if(!pending.empty())check(Clock::now()-pending.begin()->second.sentAt<30s);
   check(pending.size()<128 && replies.size()<128);
   if(sent==out.size()){
    Packet p{};bool localRequest=false;
@@ -199,7 +200,7 @@ void HS::loop(fs::path inbox){
     if(!left)src.close();
    }else if(p.type==17)p.data=compressPixels(p.data);
    if(p.type){
-    if((p.type>=16&&p.type<32)||(p.type==33&&!left))pending[p.id]=Clock::now();
+    if((p.type>=16&&p.type<32)||(p.type==33&&!left))pending[p.id]={Clock::now(),p.tag};
     if(p.type==1)pings[p.id]=Clock::now();
     out=frame(std::move(p));sent=0;
    }
@@ -238,7 +239,11 @@ void HS::loop(fs::path inbox){
    }
    continue;
   }
-  if(type==2||type==4){check(pending.erase(id)==1);emit(type==2?104:105);continue;}
+  if(type==2||type==4){
+   auto entry=pending.find(id);check(entry!=pending.end());
+   B local;if(entry->second.tag)put(local,entry->second.tag);
+   pending.erase(entry);emit(type==2?104:105,local);continue;
+  }
   if(type==32){
    check(len==8&&!expected&&id);
    expected=(uint64_t(get(data.data()))<<32)|get(data.data()+4);check(expected&&expected<=32ull<<30);
@@ -270,13 +275,20 @@ extern "C" void hs_run(HS* h,const char* ip,const uint8_t* key,const char* path)
  }catch(...){}
  h->ready=false;
 }
-extern "C" int hs_send(HS* h,int type,const uint8_t* data,int n){
+static int enqueue(HS* h,int type,const uint8_t* data,int n,uint32_t tag){
  try{
   if(type!=1&&type!=16&&type!=17&&type!=32)return 0;
   if(!h||!h->ready||h->stopped||n<0||n>128000016||(!n&&type!=1))return 0;
   std::lock_guard<std::mutex> guard(h->lock);
   if(h->jobs.size()>=8)return 0;
   size_t used=n;for(auto& p:h->jobs)used+=p.data.size();if(used>160000000)return 0;
-  h->jobs.push_back({type,0,n?B(data,data+n):B()});h->signal();return 1;
+  h->jobs.push_back({type,0,n?B(data,data+n):B(),tag});h->signal();return 1;
  }catch(...){return 0;}
+}
+
+extern "C" int hs_send(HS* h,int type,const uint8_t* data,int n){
+ return enqueue(h,type,data,n,0);
+}
+extern "C" int hs_send_shot(HS* h,const uint8_t* data,int n,uint32_t tag){
+ return tag ? enqueue(h,17,data,n,tag) : 0;
 }

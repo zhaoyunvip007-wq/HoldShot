@@ -17,3 +17,5 @@ for test in MovieTests FreezeTests PreviewTests HUDTests WireTests AudioTests; d
   "$tmp/$test" "$tmp/clip.mp4" "$tmp/440.m4a" "$tmp/880.m4a" "$tmp/still.mp4"
  else "$tmp/$test"; fi
 done
+swiftc -D WIRE_WAKE_TEST -import-objc-header ../wire/wire.h "$tmp/wire.o" "$d/lz4.o" -L"$d/library" -lmbedtls -lmbedx509 -lmbedcrypto -lc++ Language.swift Gesture.swift Transfer.swift Capture.swift MovieFile.swift LiveAudio.swift Recorder.swift WakeTests.swift -o "$tmp/wake"
+"$tmp/wake"

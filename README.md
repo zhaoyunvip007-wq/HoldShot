@@ -1,8 +1,8 @@
-# HoldShot 3.2.0
+# HoldShot 3.2.2
 
 截图、录屏，在 Mac 和 Windows 之间互传文字、图片和视频。无需配对也可以本地使用。
 
-[下载 Windows 11 x64](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.2.0/HoldShot-Windows11-x64.zip) · [下载 macOS 15+ 通用版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.2.0/HoldShot-macOS-universal.zip) · [升级说明与校验值](https://github.com/zhaoyunvip007-wq/HoldShot/releases/tag/v3.2.0)
+[下载 Windows 11 x64](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.2.2/HoldShot-Windows11-x64.zip) · [下载 macOS 15+ 通用版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.2.2/HoldShot-macOS-universal.zip) · [升级说明与校验值](https://github.com/zhaoyunvip007-wq/HoldShot/releases/tag/v3.2.2)
 
 [English](README.en.md) · [构建与测试](BUILD.md)
 
@@ -10,12 +10,18 @@
 | --- | --- |
 | ![Mac 中文浅色界面预览](docs/mac-zh.png) | ![Windows 中文浅色界面预览](docs/zh.png) |
 
-## 用新首页开始
+## 3.2.2 · 从截图卡片直接发送
+
+- **Mac** 合盖再打开时，Wire 复用当前会话的配对信息。若重新启动后显示「Wire 待解锁」，可在截图卡片点「解锁并发送到 Windows」。取消、关闭卡片或换一张截图后，尚未连接的旧图不会补发。
+- **Windows** 点「连接 Mac…」打开 Wire 设置。连上后，原卡片还在时可直接点「发送到 Mac」。
+- **两端** 手动发送截图时，接收端确认后才显示「已接收」。失败后可在卡片重试。Windows 收到图片后按 Ctrl+V，Mac 按 ⌘V。
+
+## 截图与录屏入口
 
 - 点击「立即截图」或「开始录屏」后拖选，暂停手势时仍可操作。锁定窗口时从目标窗口内开始拖动，跨窗口录制请切换到「屏幕区域」。
 - 点击「最近捕获」中的文件，可在访达或资源管理器中定位。下方有截图、录屏和 Wire 收件箱的快捷入口。
 - 左下角齿轮可调截图等待时间，选择跟随系统、浅色或深色。底栏可以切换收音、录屏范围和 Wire。
-- 从 3.1.0 升级可沿用 Wire 配对。结束录制，退出旧程序并保留备份，再安装新版本。Mac 请避免同时打开两个同名副本，遇到权限问题时点右上角检测并核对应用路径。
+- 从 3.1.0 或 3.2.0 升级可沿用 Wire 配对。结束录制，退出旧程序并保留备份，再安装新版本。Mac 请避免同时打开两个同名副本，遇到权限问题时点右上角检测并核对应用路径。
 
 ## 第一次连接
 
