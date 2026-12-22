@@ -31,6 +31,22 @@ private struct LaunchLabel: View {
     }
 }
 
+private struct StandbySwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing:7) {
+                Capsule().fill(configuration.isOn ? Color.blue : Color.gray.opacity(0.65))
+                    .frame(width:28,height:16)
+                    .overlay(alignment:configuration.isOn ? .trailing : .leading) {
+                        Circle().fill(.white).frame(width:12,height:12).padding(2)
+                    }
+                configuration.label
+            }
+        }.buttonStyle(.plain)
+         .accessibilityValue(configuration.isOn ? tr("开","On") : tr("关","Off"))
+    }
+}
+
 struct SettingsView: View {
     static let size = NSSize(width:560,height:450)
     @ObservedObject var wire = bridge
@@ -158,7 +174,7 @@ struct SettingsView: View {
                 shortcut("⌃⌥S",tr("发送剪贴板","Send clipboard"))
                     .help(wire.ready ? wireDetail : tr("需先连接 Wire","Requires a Wire connection"))
                 }
-            }.padding(.top,16)
+            }.toggleStyle(StandbySwitch()).padding(.top,16)
         }.padding(.top,26)
     }
 
