@@ -21,6 +21,7 @@ struct ViewState {
     int delay=400,hover=-1,down=-1,focus=-1,theme=0;
     bool lockWindow=true,paused=false,sound=false,busy=false,saving=false,dark=false;
     wstring status,wire=L"Wire 已关闭",rtt=L"—",shortcut=L"Alt+Q";
+    bool floating=true,login=false;
     bool online=false,wireEnabled=false;
     Page page=Page::home;
     Recent recent[2];
@@ -32,7 +33,7 @@ struct ViewState {
 struct Hit {int id,x,y,w,h;const wchar_t *name;};
 constexpr int W=560,H=450,CaptureOnce=812,RecordOnce=814;
 constexpr int Help=201,MainToggle=202,DelayStart=210,AudioSwitch=214,OpenMovies=215,ExitApp=216,HideApp=217,Lang=218,WindowMode=219,RegionMode=220,LocalShots=221,Inbox=222;
-constexpr int WireSwitch=223,WirePing=224,Prefs=225,RecentFirst=226,WirePanel=228,BackHome=229,ThemeStart=230,CheckVersion=233,QuickSound=234,QuickMode=235,QuickWire=236;
+constexpr int WireSwitch=223,WirePing=224,Prefs=225,RecentFirst=226,WirePanel=228,BackHome=229,ThemeStart=230,CheckVersion=233,QuickSound=234,QuickMode=235,QuickWire=236,FloatControl=840,LoginControl=841;
 const Hit controls[]={
  {MainToggle,370,7,146,32,L"手势"},{HideApp,519,7,34,32,L"收起"},
  {CaptureOnce,95,145,115,37,L"立即截图"},{RecordOnce,220,145,115,37,L"开始录屏"},
@@ -42,6 +43,7 @@ const Hit controls[]={
  {Inbox,320,361,156,35,L"Wire 收件箱"},
  {Prefs,10,416,36,32,L"设置"},{Help,47,416,36,32,L"帮助"},{Lang,84,416,42,32,L"English"},
  {QuickSound,218,416,90,32,L"收音"},{QuickMode,312,416,101,32,L"录屏范围"},{QuickWire,417,416,143,32,L"Wire"},
+ {FloatControl,121,192,152,32,L"悬浮球"},{LoginControl,287,192,152,32,L"登录时启动"},
  {BackHome,12,7,86,32,L"返回"},
  {DelayStart,247,97,68,36,L"0.3 s"},{DelayStart+1,315,97,68,36,L"0.4 s"},
  {DelayStart+2,383,97,68,36,L"0.5 s"},{DelayStart+3,451,97,68,36,L"0.7 s"},
@@ -55,6 +57,7 @@ constexpr int indexForDelay(int ms){return ms==300?0:ms==400?1:ms==500?2:3;}
 inline bool visibleControl(int id,const ViewState& s){
     switch(id){
     case MainToggle:case HideApp:case Prefs:case Lang:case Help:case QuickSound:case QuickMode:case QuickWire:return true;
+    case FloatControl:case LoginControl:return s.paused&&s.page==Page::home;
     case BackHome:return s.page!=Page::home;
     case WireSwitch:case WirePing:return s.page==Page::wire;
     case RecentFirst:case RecentFirst+1:return s.page==Page::home&&!s.recent[id-RecentFirst].path.empty();
@@ -104,7 +107,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     if(s.page!=Page::home)text(22,23,73,tr(L"‹  返回",L"‹  Back"),13,accent);
     if(s.page==Page::home){
         center(83,L"HoldShot",25,ink,true);
-        center(115,s.busy?s.status:s.paused?tr(L"点悬浮球截图，长按松开录屏。全局快捷键已释放。",L"Click the bubble to capture, hold for video. Hotkeys off."):
+        center(115,s.busy?s.status:s.paused&&!s.floating?tr(L"全局手势与快捷键已暂停，可使用下方按钮。",L"Hotkeys are off. Use the buttons below."):s.paused?tr(L"点悬浮球截图，长按松开录屏。全局快捷键已释放。",L"Click the bubble to capture, hold for video. Hotkeys off."):
             tr(L"空白处按住 ",L"Hold for ")+sec+tr(L" 秒截图，按住 1.2 秒录屏。",L" s for a screenshot, 1.2 s to record."),13,muted);
         surface(CaptureOnce,95,145,115,37);surface(RecordOnce,220,145,115,37);surface(WirePanel,345,145,120,37);
         symbol(115,163,false,s.busy?muted:accent);symbol(241,163,true,s.busy?red:accent);
@@ -117,7 +120,16 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
             text(x,208,w,keys,11,muted,1);text(x+w+6,208,91,name,12,muted);
         };
         if(!s.paused){key(53,80,s.shortcut,tr(L"截图",L"Capture"));key(201,78,tr(L"按住 1.2s",L"Hold 1.2s"),tr(L"录屏",L"Record"));
-        key(340,80,L"Ctrl+Alt+S",tr(L"发送剪贴板",L"Send clipboard"));}else center(208,tr(L"右键悬浮球或托盘图标可设置登录启动",L"Right-click the bubble or tray icon for launch at login"),12,muted);
+        key(340,80,L"Ctrl+Alt+S",tr(L"发送剪贴板",L"Send clipboard"));}else {
+            auto option=[&](int id,int x,bool on,const wchar_t* label){
+                if(highlight(id))c.box(x,192,152,32,8,hover);
+                c.box(x+10,200,28,16,8,on?accent:0x87878D);
+                c.box(x+(on?24:12),202,12,12,6,0xffffff);
+                text(x+46,208,106,label,12,ink);
+            };
+            option(FloatControl,121,s.floating,tr(L"悬浮球",L"Floating button"));
+            option(LoginControl,287,s.login,tr(L"登录时启动",L"Launch at login"));
+        }
         text(48,257,300,tr(L"最近捕获",L"Recent captures"),12,muted,0,true);
         if(s.recent[0].path.empty())text(48,286,464,tr(L"截图和录屏保存后会显示在这里。",L"Saved screenshots and recordings will appear here."),12,muted);
         for(int i=0;i<2;i++){

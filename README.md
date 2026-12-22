@@ -1,8 +1,17 @@
-# HoldShot 3.2.2
+# HoldShot 3.3.0
 
 截图、录屏，在 Mac 和 Windows 之间互传文字、图片和视频。无需配对也可以本地使用。
 
-[下载 Windows 11 x64](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.2.2/HoldShot-Windows11-x64.zip) · [下载 macOS 15+ 通用版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.2.2/HoldShot-macOS-universal.zip) · [升级说明与校验值](https://github.com/zhaoyunvip007-wq/HoldShot/releases/tag/v3.2.2)
+[下载 Windows 11 x64](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.0/HoldShot-Windows11-x64.zip) · [下载 macOS 15+ 通用版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.0/HoldShot-macOS-universal.zip) · [升级说明与校验值](https://github.com/zhaoyunvip007-wq/HoldShot/releases/tag/v3.3.0)
+
+### 悬浮球与登录启动
+
+- 默认待机。单击蓝色悬浮球，松开后拖选截图。按住约 0.55 秒变红，松开再拖选录屏。选区中按 Esc 取消，录屏时用控制条停止。结束后回到待机。
+- 拖动悬浮球可换位置，松开后自动贴近屏幕左右边缘。右键打开菜单。隐藏后可在 Mac 菜单栏或 Windows 托盘恢复。
+- 待机时不监听全局长按，也不占用截图和发送剪贴板的快捷键。Wire 接收和截图卡片仍可用。点主界面右上角启用连续手势，再点绿色悬浮球即可暂停。
+- 在待机首页或悬浮球右键菜单开启「登录时启动」。首次使用需手动开启。彻底退出后悬浮球也会关闭。
+- Mac 升级前请退出旧版，旧副本以 ZIP 备份。把新版移到「应用程序」并替换旧版后再启动，只保留一个可运行的 HoldShot.app。本地签名更新后系统可能要求重新授权。权限检测会列出发现的其他副本，不会自动重置权限。
+
 
 [English](README.en.md) · [构建与测试](BUILD.md)
 
@@ -10,7 +19,7 @@
 | --- | --- |
 | ![Mac 中文浅色界面预览](docs/mac-zh.png) | ![Windows 中文浅色界面预览](docs/zh.png) |
 
-## 3.2.2 · 从截图卡片直接发送
+## 从截图卡片直接发送
 
 - **Mac** 合盖再打开时，Wire 复用当前会话的配对信息。若重新启动后显示「Wire 待解锁」，可在截图卡片点「解锁并发送到 Windows」。取消、关闭卡片或换一张截图后，尚未连接的旧图不会补发。
 - **Windows** 点「连接 Mac…」打开 Wire 设置。连上后，原卡片还在时可直接点「发送到 Mac」。
@@ -29,11 +38,11 @@
 2. 在可信局域网内，先在 Windows 点「Wire 配对」并选择「开启 Wire」，再打开 Mac 主界面的 Wire 开关。首次使用时按系统提示授予所需的本地网络权限。Windows 监听 TCP 49384，使用 mDNS 公布服务。Mac 搜索到设备后点「配对」。如果没有发现设备，可在 Mac 上点「配对」输入对端 IPv4 地址。
 3. 两台设备同时显示相同的六位数字时，在两端各自确认。对方可以向本机剪贴板写入文字或图片，也可以传入录屏。陌生请求或号码不一致时点取消。每端只保留一个配对，密钥分别保存在钥匙串和 Windows 凭据管理器。更换设备或只有一端保存成功时，在两端菜单中解除配对后重新连接。
 4. 已连接时在任一端点「Wire 测速」。一次测量包含 100 个往返，显示 P50 和 P95。这个数字只反映加密连接上的小消息往返。实际粘贴还会用到图像处理、剪贴板和目标软件。
-5. 先用无敏感内容的文字测试。Mac 按 ⌃⌥S，Windows 按 Ctrl+Alt+S 主动发送剪贴板，在另一端粘贴。传输不依赖两台机器的时钟同步。断线不走共享目录，也不补发离线内容。
+5. 先用无敏感内容的文字测试。开启全局手势后，Mac 按 ⌃⌥S，Windows 按 Ctrl+Alt+S 主动发送剪贴板，在另一端粘贴。传输不依赖两台机器的时钟同步。断线不走共享目录，也不补发离线内容。
 
 ## 截图与录屏
 
-- Mac 允许屏幕录制后，原地按住默认 0.4 秒，出现取景器后拖动。Windows 可在空白处长按，也可按 Alt+Q 后直接拖动。如果被占用，主界面显示备用键 Ctrl+Alt+A 或「托盘」。Esc 或右键取消。
+- 启用全局手势后，Mac 允许屏幕录制时，原地按住默认 0.4 秒，出现取景器后拖动。Windows 可在空白处长按，也可按 Alt+Q 后直接拖动。如果被占用，主界面显示备用键 Ctrl+Alt+A 或「托盘」。Esc 或右键取消。
 - 取景器按 20 Hz 节奏合并刷新，显示 12 倍放大图、HEX 色值和构图线。原地继续按到 1.2 秒切换到录屏。
 - 截图成功落盘后，右下角出现缩略卡。悬停保留，拖动图片可向支持文件拖放的软件提交 PNG。按钮支持发送、钉屏、离线 OCR、矩形标注、定位。Windows 右键关闭钉屏，标注时拖动矩形即另存副本。Mac 可撤销、保存并复制标注副本。OCR 依赖系统识别语言，结果写入剪贴板。
 - 两端默认关闭 Wire 和自动发送。开启自动发送后，仅在对端在线时发送新截图。录屏在保存后可手动发送。视频按 32 KiB 分片，最大 32 GiB，接收完成后改名为 MP4。发送中断需重发。

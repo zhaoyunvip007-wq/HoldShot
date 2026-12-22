@@ -1,6 +1,6 @@
 #pragma once
 namespace Orb {
-constexpr int visibility=840,login=841;
+constexpr int visibility=FloatControl,login=LoginControl;
 HWND button=nullptr;
 bool visible=true,drag=false,hover=false,pressed=false;
 POINT anchor{},origin{};
@@ -88,7 +88,7 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
     return DefWindowProcW(h,m,w,l);
 }
 void create(){
-    visible=pref(L"Floating",1)!=0;
+    ui.login=registered();ui.floating=visible=pref(L"Floating",1)!=0;
     WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=proc;wc.lpszClassName=L"HoldShot.Float";
     wc.hCursor=LoadCursorW(nullptr,IDC_HAND);RegisterClassW(&wc);
     button=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,wc.lpszClassName,L"HoldShot",WS_POPUP,0,0,0,0,nullptr,nullptr,instance,nullptr);

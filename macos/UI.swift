@@ -72,7 +72,8 @@ struct SettingsView: View {
     private var guidance: String {
         if model.active { return model.state }
         if !model.screen { return tr("截图和录屏需要屏幕录制权限，点击右上角检测。","Check screen recording access at the top right to start capturing.") }
-        if model.paused { return tr("手势已暂停，仍可通过下方按钮手动捕获。","Gestures are paused. Use the buttons below to capture.") }
+        if model.paused && !model.floating { return tr("全局手势与快捷键已暂停，可使用下方按钮。","Hotkeys are off. Use the buttons below.") }
+        if model.paused { return tr("点击悬浮球截图，长按松开录屏。全局快捷键已释放。","Click the bubble to capture, hold for video. Hotkeys off.") }
         if !model.running { return tr("手势未启动，请重新打开 HoldShot。","Relaunch HoldShot to enable gestures.") }
         let whereToHold = model.everywhere ? tr("空白处","In an empty area,") : tr("浏览器空白处","In a browser,")
         return tr("\(whereToHold)按住 \(delay) 秒截图，按住 \(movieDelay) 秒录屏。",
@@ -148,10 +149,15 @@ struct SettingsView: View {
             Text(guidance).foregroundStyle(muted).padding(.top,9)
             actions.padding(.top,24)
             HStack(spacing:16) {
+                if model.paused {
+                    Toggle(tr("悬浮球","Floating button"),isOn:$model.floating)
+                    Toggle(tr("登录时启动","Launch at login"),isOn:Binding(get:{model.login},set:{_ in model.toggleLogin()}))
+                } else {
                 shortcut(tr("按住 ","Hold ") + delay + "s",tr("截图","Screenshot"))
                 shortcut(tr("按住 ","Hold ") + movieDelay + "s",tr("录屏","Record"))
                 shortcut("⌃⌥S",tr("发送剪贴板","Send clipboard"))
                     .help(wire.ready ? wireDetail : tr("需先连接 Wire","Requires a Wire connection"))
+                }
             }.padding(.top,16)
         }.padding(.top,26)
     }

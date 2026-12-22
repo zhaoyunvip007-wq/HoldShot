@@ -350,6 +350,17 @@ final class Bridge:NSObject,ObservableObject,NetServiceBrowserDelegate,NetServic
   paused=false
   loadKey(interactive:false)
   startDiscovery()
+  setShortcuts(shortcuts)
+ }
+ private var shortcuts=false
+ func setShortcuts(_ enabled:Bool){
+  shortcuts=enabled
+  if !enabled || paused {
+   if let k=key{UnregisterEventHotKey(k);key=nil}
+   if let h=handler{RemoveEventHandler(h);handler=nil}
+   return
+  }
+  guard handler==nil else{return}
   #if WIRE_WAKE_TEST
   return
   #else

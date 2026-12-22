@@ -7,6 +7,8 @@ arch=$(uname -m)
 bash ../wire/deps.sh "$arch"
 d=../dist/tls-$arch
 clang++ -target "$arch-apple-macos15.0" -O2 -std=c++17 -I"$d/include" -I../dist/lz4-1.10.0/lib -c ../wire/wire.cpp -o "$tmp/wire.o"
+swiftc -D FLOAT_TEST Language.swift Floating.swift FloatingTests.swift -o "$tmp/float-tests"
+"$tmp/float-tests"
 swiftc Gesture.swift Tests.swift -o "$tmp/test"; "$tmp/test"
 for test in MovieTests FreezeTests PreviewTests HUDTests WireTests AudioTests; do
  swiftc -import-objc-header ../wire/wire.h "$tmp/wire.o" "$d/lz4.o" -L"$d/library" -lmbedtls -lmbedx509 -lmbedcrypto -lc++ Language.swift Gesture.swift Transfer.swift Capture.swift MovieFile.swift LiveAudio.swift Recorder.swift "$test.swift" -o "$tmp/$test"

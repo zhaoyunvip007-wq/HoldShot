@@ -453,9 +453,10 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         }
         switch(LOWORD(w)){
         case Orb::visibility:
-            Orb::visible=!Orb::visible;save(L"Floating",Orb::visible);Orb::sync();break;
+            ui.floating=Orb::visible=!Orb::visible;save(L"Floating",Orb::visible);Orb::sync();syncUI();break;
         case Orb::login:
             if(!Orb::setLogin(!Orb::registered()))MessageBoxW(win,tr(L"登录启动设置失败",L"Could not update login setting"),title,MB_ICONWARNING);
+            ui.login=Orb::registered();syncUI();
             break;
         case WirePanel:
             navigate(Page::wire);

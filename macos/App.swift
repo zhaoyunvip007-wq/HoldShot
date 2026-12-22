@@ -1,3 +1,4 @@
+import ServiceManagement
 import SwiftUI
 import AppKit
 import ApplicationServices
@@ -19,8 +20,15 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     private var screenAccess = ScreenAccess()
     @Published var screen = false
     @Published var running = false
-    @Published var paused = UserDefaults.standard.bool(forKey:"paused") {
-        didSet { UserDefaults.standard.set(paused,forKey:"paused"); refresh() }
+    private lazy var bubble=FloatingButton()
+    @Published var login=SMAppService.mainApp.status == .enabled
+    @Published var floating=UserDefaults.standard.object(forKey:"floating") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(floating,forKey:"floating"); syncFloat() }
+    }
+    @Published var paused=true { didSet { refresh() } }
+    private func syncFloat(){
+        bubble.standby=paused
+        bubble.displayButton(floating && !selecting && !active)
     }
     @Published var delay = UserDefaults.standard.object(forKey:"delay") as? Double ?? 0.4 {
         didSet { UserDefaults.standard.set(delay,forKey:"delay"); pointer.delay = delay }
@@ -41,7 +49,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     var stopLabel:String { recorder.menuTitle }
     var canStop:Bool { phase == .countdown || phase == .capturing || phase == .preparing }
     @objc func stopMovie() { recorder.stop() }
-    @Published private(set) var selecting = false
+    @Published private(set) var selecting = false { didSet { syncFloat() } }
     private var selectors = [RecordingPanel]()
 
     @objc func selectMovie() {
@@ -164,6 +172,12 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item.menu = NSMenu()
         item.menu?.delegate = self
+        bubble.action = { [weak self] video in
+            guard let self else{return}
+            if !self.paused { self.paused=true; return }
+            if video { self.selectMovie() } else { self.selectShot() }
+        }
+        bubble.options = { [weak self] in self?.floatMenu() ?? NSMenu() }
         bridge.start()
         pointer.recorder = recorder
         pointer.lockWindow = lockWindow
@@ -174,6 +188,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         recorder.changed = { [weak self] in
             guard let self else { return }
             self.phase = self.recorder.phase
+            self.syncFloat()
             self.updateIcon()
             if !self.active && self.waitingForQuit {
                 DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate:true) }
@@ -187,7 +202,8 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         NotificationCenter.default.addObserver(self,selector:#selector(reconnectMouse),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         pointer.browsersOnly = !everywhere
         refresh()
-        if !CommandLine.arguments.contains("--login") { show() }
+        let loginLaunch=NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword:keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        if !loginLaunch && !CommandLine.arguments.contains("--login") { show() }
         NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main){_ in
             bridge.resumeAfterWake()
         }
@@ -196,7 +212,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         show()
         return true
     }
-    func applicationDidBecomeActive(_ notification: Notification) { if item != nil { refresh() } }
+    func applicationDidBecomeActive(_ notification: Notification) { if item != nil { login=SMAppService.mainApp.status == .enabled; refresh() } }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         guard recorder.active else { return .terminateNow }
         waitingForQuit = true
@@ -214,6 +230,8 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             pointer.stop()
         }
         running = pointer.running
+        bridge.setShortcuts(!paused)
+        syncFloat()
         if !active && sound && AVCaptureDevice.authorizationStatus(for:.audio) != .authorized {
             recorder.audio = false
             sound = false
@@ -242,6 +260,8 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             add(tr("截图…","Capture…"),#selector(selectShot))
             add(tr("开始录屏…","Record…"),canChangeAudio ? #selector(selectMovie) : nil)
         }
+        add(floating ? tr("隐藏悬浮球","Hide floating button") : tr("显示悬浮球","Show floating button"),#selector(toggleFloat))
+        add(login ? tr("关闭登录启动","Disable launch at login") : tr("登录时启动","Launch at login"),#selector(toggleLogin))
         add(tr("打开 HoldShot","Open HoldShot"),#selector(show))
         add(tr("手势与权限…","Settings…"),#selector(showSettings))
         add(english ? "简体中文" : "English",active ? nil : #selector(language))
@@ -312,6 +332,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     }
     @objc private func reconnectMouse(_ note:Notification) {
         guard item != nil else { return }
+        bubble.restore()
         dismissSelectors()
         pointer.stop()
         refresh()
@@ -319,12 +340,17 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     func revealApplication() {
         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
     }
+    private var requestedScreen=false
     func checkScreen(then proceed:(() -> Void)? = nil) {
         guard !checkingScreen, !active, !selecting else { return }
         checkingScreen = true
         Task { @MainActor in
             defer { self.checkingScreen = false }
             // Only on an explicit user action. No screenshots are saved by this check.
+            if !CGPreflightScreenCaptureAccess() && !requestedScreen {
+                requestedScreen=true
+                _ = CGRequestScreenCaptureAccess()
+            }
             let content = try? await SCShareableContent.excludingDesktopWindows(true,onScreenWindowsOnly:true)
             _ = self.screenAccess.refresh(CGPreflightScreenCaptureAccess(),displaysAvailable:content?.displays.isEmpty == false)
             self.refresh()
@@ -337,6 +363,14 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             let alert = NSAlert()
             alert.messageText = tr("当前 HoldShot 无法访问屏幕","Screen access is unavailable")
             alert.informativeText = tr("请在「录屏与系统录音」中核对下方这个应用。已开启但仍然失败时，退出同名的其他版本，重新添加当前应用并重新打开。","Check this copy under Screen & System Audio Recording. Quit duplicate copies and re-add this app if needed, then reopen it.") + "\n" + Bundle.main.bundlePath
+            if let id=Bundle.main.bundleIdentifier {
+                let others=NSWorkspace.shared.urlsForApplications(withBundleIdentifier:id).filter {
+                    $0.resolvingSymlinksInPath().path != Bundle.main.bundleURL.resolvingSymlinksInPath().path && FileManager.default.fileExists(atPath:$0.path)
+                }
+                if !others.isEmpty {
+                    alert.informativeText=tr("当前版本在下方第一行。请先将其他副本压缩备份并移出应用列表，再授权当前版本。","The first path is active. Archive duplicate apps before authorizing this copy.")+"\n"+([Bundle.main.bundlePath]+others.map{$0.path}).joined(separator:"\n")
+                }
+            }
             alert.addButton(withTitle:tr("系统设置","Settings"))
             alert.addButton(withTitle:tr("定位应用","Show app"))
             alert.addButton(withTitle:tr("取消","Cancel"))
@@ -358,6 +392,11 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
 @main struct Main {
     static func main() {
         let app = NSApplication.shared
+        if !CommandLine.arguments.contains("--settings"),let id=Bundle.main.bundleIdentifier,
+           let other=NSRunningApplication.runningApplications(withBundleIdentifier:id).first(where:{$0.processIdentifier != getpid() && !$0.isTerminated}) {
+            other.activate(options:[])
+            return
+        }
         let delegate = Controller()
         app.setActivationPolicy(.regular)
         let menu = NSMenu()

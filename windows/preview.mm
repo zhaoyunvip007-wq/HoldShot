@@ -29,7 +29,7 @@ int main(int argc,char**argv){@autoreleasepool{
         CGContextScaleCTM(ctx.CGContext,2,2);CGContextTranslateCTM(ctx.CGContext,0,H);CGContextScaleCTM(ctx.CGContext,1,-1);
         [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:ctx.CGContext flipped:YES]];
         [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(0,0,W,H) xRadius:15 yRadius:15]addClip];
-        ViewState s;s.page=Page(i%4);s.dark=english;
+        ViewState s;s.paused=true;s.page=Page(i%4);s.dark=english;
         s.add({L"sample",L"HoldShot 2026-12-16 12.05.10-020.png",L"12/16 12:05",false,1});
         s.add({L"sample",L"HoldShot 2026-12-16 12.08.42-100.mp4",L"12/16 12:08",true,2});
         scene(c,s);

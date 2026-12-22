@@ -102,7 +102,9 @@ void panelTest(){
     }
     Orb::mode(false);assert(!paused);Orb::mode(true);
     assert(paused&&!Relay::hot);
-    assert(Orb::setLogin(true)&&Orb::registered());assert(Orb::setLogin(false)&&!Orb::registered());
+    click(FloatControl);assert(!Orb::visible&&!IsWindowVisible(Orb::button));
+    click(FloatControl);assert(Orb::visible&&IsWindowVisible(Orb::button));
+    click(LoginControl);assert(Orb::registered());click(LoginControl);assert(!Orb::registered());
     puts("Floating button photo, video, idle, hotkey release and login passed");
     click(Prefs);assert(ui.page==Page::settings);
     click(ThemeStart+2);assert(ui.dark);click(ThemeStart+1);assert(!ui.dark);
