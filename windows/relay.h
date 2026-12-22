@@ -330,7 +330,7 @@ void stop(){
  advertise(false);ui.rtt=L"—";status(L"Wire 已关闭");
 }
 void start(){
- try{enabled=true;hot=RegisterHotKey(win,send,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'S');
+ try{enabled=true;hot=!::paused&&RegisterHotKey(win,send,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'S');
   advertise(true);listenWire();
  }catch(...){stop();note(L"Wire 启动失败");}
 }

@@ -91,6 +91,19 @@ void panelTest(){
     };
     click(QuickMode);assert(!lockWindow);click(QuickMode);assert(lockWindow);
     click(QuickSound);assert(sound);click(QuickSound);assert(!sound);
+    assert(Orb::button&&paused&&Orb::command().find(L"--login")!=wstring::npos);
+    Orb::visible=true;Orb::sync();assert(IsWindowVisible(Orb::button));
+    for(bool video:{false,true}){
+        SendMessageW(Orb::button,WM_LBUTTONDOWN,MK_LBUTTON,0);
+        if(video)Orb::began-=600;
+        SendMessageW(Orb::button,WM_LBUTTONUP,0,0);
+        assert(armed&&intent==(video?Gesture::video:Gesture::photo)&&!IsWindowVisible(Orb::button));
+        cancelSelection();Orb::sync();assert(paused&&IsWindowVisible(Orb::button));show();
+    }
+    Orb::mode(false);assert(!paused);Orb::mode(true);
+    assert(paused&&!Relay::hot);
+    assert(Orb::setLogin(true)&&Orb::registered());assert(Orb::setLogin(false)&&!Orb::registered());
+    puts("Floating button photo, video, idle, hotkey release and login passed");
     click(Prefs);assert(ui.page==Page::settings);
     click(ThemeStart+2);assert(ui.dark);click(ThemeStart+1);assert(!ui.dark);
     click(RegionMode);assert(!lockWindow);click(WindowMode);assert(lockWindow);

@@ -104,7 +104,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     if(s.page!=Page::home)text(22,23,73,tr(L"‹  返回",L"‹  Back"),13,accent);
     if(s.page==Page::home){
         center(83,L"HoldShot",25,ink,true);
-        center(115,s.busy?s.status:s.paused?tr(L"手势已暂停，仍可使用下方按钮。",L"Gestures paused. Use the buttons below."):
+        center(115,s.busy?s.status:s.paused?tr(L"点悬浮球截图，长按松开录屏。全局快捷键已释放。",L"Click the bubble to capture, hold for video. Hotkeys off."):
             tr(L"空白处按住 ",L"Hold for ")+sec+tr(L" 秒截图，按住 1.2 秒录屏。",L" s for a screenshot, 1.2 s to record."),13,muted);
         surface(CaptureOnce,95,145,115,37);surface(RecordOnce,220,145,115,37);surface(WirePanel,345,145,120,37);
         symbol(115,163,false,s.busy?muted:accent);symbol(241,163,true,s.busy?red:accent);
@@ -116,8 +116,8 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
             c.box(x,197,w,22,5,edge);c.box(x+1,198,w-2,20,4,subtle);
             text(x,208,w,keys,11,muted,1);text(x+w+6,208,91,name,12,muted);
         };
-        key(53,80,s.shortcut,tr(L"截图",L"Capture"));key(201,78,tr(L"按住 1.2s",L"Hold 1.2s"),tr(L"录屏",L"Record"));
-        key(340,80,L"Ctrl+Alt+S",tr(L"发送剪贴板",L"Send clipboard"));
+        if(!s.paused){key(53,80,s.shortcut,tr(L"截图",L"Capture"));key(201,78,tr(L"按住 1.2s",L"Hold 1.2s"),tr(L"录屏",L"Record"));
+        key(340,80,L"Ctrl+Alt+S",tr(L"发送剪贴板",L"Send clipboard"));}else center(208,tr(L"右键悬浮球或托盘图标可设置登录启动",L"Right-click the bubble or tray icon for launch at login"),12,muted);
         text(48,257,300,tr(L"最近捕获",L"Recent captures"),12,muted,0,true);
         if(s.recent[0].path.empty())text(48,286,464,tr(L"截图和录屏保存后会显示在这里。",L"Saved screenshots and recordings will appear here."),12,muted);
         for(int i=0;i<2;i++){
@@ -160,7 +160,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
         segment(ThemeStart+1,337,298,91,tr(L"浅色",L"Light"),s.theme==1);
         segment(ThemeStart+2,428,298,91,tr(L"深色",L"Dark"),s.theme==2);
         text(48,369,155,tr(L"检查更新",L"Check for updates"),13,accent);
-        text(216,369,145,L"3.2.2" HOLDSHOT_SUFFIX,12,muted,1);
+        text(216,369,145,L"3.3.0" HOLDSHOT_SUFFIX,12,muted,1);
         text(419,369,95,tr(L"退出",L"Quit"),13,red,2);
     }else if(s.page==Page::wire){
         center(79,L"HoldShot Wire",23,ink,true);center(123,wire,15,s.online?green:muted,true);

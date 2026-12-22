@@ -23,13 +23,13 @@ wstring savedPath;
 HFONT normal;
 HICON icon;
 constexpr UINT versionQuery=WM_APP+20;
-constexpr LRESULT buildNumber=30202;
+constexpr LRESULT buildNumber=30300;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 Gesture gesture;
 Movie movie;
 enum Mode{idle,snap,wait3,starting,recording,saving} state=idle;
-bool sound=false,paused=false,closing=false,dirty=false,menuOpen=false;
+bool sound=false,paused=true,closing=false,dirty=false,menuOpen=false;
 int scale=96,delay=400;
 int delays[4]={300,400,500,700};
 RECT area{},screen{};
@@ -200,6 +200,7 @@ void queueGuide(){dirty=true;}
 void cancelSelection(){
     clearGuide();frozen.reset();
 }
+namespace Orb {void sync();}
 void armSelection(Gesture::Result request=Gesture::held){
     if(hold.phase==HoldObserver::active)cancelSelection();
     if(state!=idle||armed||!selector)return;
@@ -208,7 +209,7 @@ void armSelection(Gesture::Result request=Gesture::held){
     if(w<=0||h<=0||!SetTimer(win,9,15000,nullptr))return;
     ShowWindow(win,SW_HIDE);
     ShowWindow(notice,SW_HIDE);
-    armed=true;intent=request;
+    armed=true;intent=request;Orb::sync();DwmFlush();
     if(!SetWindowPos(selector,HWND_TOPMOST,x,y,w,h,SWP_SHOWWINDOW)){
         cancelSelection();return;
     }
@@ -267,9 +268,14 @@ LRESULT selectInput(HWND h,UINT m,WPARAM w,LPARAM l){
     else if(result!=Gesture::held)queueGuide();
     return 0;
 }
+void popup();
+#include "orb.h"
 void popup(){
     HMENU m=CreatePopupMenu();
     auto item=[&](int id,const wchar_t* s,int flags=0){AppendMenuW(m,MF_STRING|flags,id,s);};
+    item(Orb::visibility,tr(L"显示悬浮球",L"Floating button"),Orb::visible?MF_CHECKED:0);
+    item(Orb::login,tr(L"登录时启动",L"Launch at login"),Orb::registered()?MF_CHECKED:0);
+    item(RecordOnce,tr(L"开始录屏",L"Record"),state==idle?0:MF_GRAYED);
     item(Lang,english?L"简体中文":L"English",state==idle?0:MF_GRAYED);
     item(SHOW,tr(L"打开 HoldShot",L"Open HoldShot"));
     if(state==idle||state==wait3||state==recording||state==starting)
@@ -383,7 +389,7 @@ void init(){
     tray.cbSize=sizeof(tray);tray.uID=TRAY;tray.hWnd=win;tray.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;tray.hIcon=icon;tray.uCallbackMessage=Notify;
     wcscpy_s(tray.szTip,title);
     Shell_NotifyIconW(NIM_ADD,&tray);
-    if(!SetTimer(win,Observe,16,nullptr))paused=true;
+    Orb::create();Orb::mode(true);
     update();
 }
 LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
@@ -400,7 +406,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
             if(armed)cancelSelection();
         }
         return TRUE;
-    case WM_DISPLAYCHANGE:
+    case WM_DISPLAYCHANGE:if(Orb::button)Orb::restore();
         cancelSelection();
         if(armed)cancelSelection();
         return 0;
@@ -425,7 +431,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
             SetWindowRgn(bar,CreateRoundRectRgn(0,0,u(376)+1,u(52)+1,u(30),u(30)),FALSE);
             SetWindowPos(bar,nullptr,0,0,u(376),u(52),SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER);
         }
-        layoutUI();return 0;
+        layoutUI();if(Orb::button)Orb::restore();return 0;
     }
     case WM_APP+91:showUpdate(w);return 0;
     case WM_RENDERFORMAT:if(w==CF_DIB)renderDIB();return 0;
@@ -436,7 +442,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
     case Card::OCRReady:Card::finishOCR();return 0;
     case Relay::dispatch:Relay::process();return 0;
     case Relay::ended:Relay::disconnected(w);return 0;
-    case WM_HOTKEY:if(w==813)armSelection();else if(w==Relay::send)Relay::fromClipboard();return 0;
+    case WM_HOTKEY:if(paused)return 0;if(w==813)armSelection();else if(w==Relay::send)Relay::fromClipboard();return 0;
     case WM_CLOSE:ShowWindow(win,SW_HIDE);return 0;
     case Notify: if(l==NIN_BALLOONUSERCLICK){Relay::reveal();return 0;}
         if(l==WM_RBUTTONUP)popup();else if(l==WM_LBUTTONUP){if(state!=idle)show();else armSelection();}
@@ -446,6 +452,11 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
             int i=LOWORD(w)-DelayStart;save(L"time",i);delay=delays[i];syncUI();return 0;
         }
         switch(LOWORD(w)){
+        case Orb::visibility:
+            Orb::visible=!Orb::visible;save(L"Floating",Orb::visible);Orb::sync();break;
+        case Orb::login:
+            if(!Orb::setLogin(!Orb::registered()))MessageBoxW(win,tr(L"登录启动设置失败",L"Could not update login setting"),title,MB_ICONWARNING);
+            break;
         case WirePanel:
             navigate(Page::wire);
             if(!Relay::ready())break;
@@ -475,7 +486,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         case IDCANCEL:if(ui.page!=Page::home){navigate(Page::home);break;}[[fallthrough]];
         case HideApp:ShowWindow(win,SW_HIDE);break;
         case MainToggle:if(state!=idle){stop();break;}[[fallthrough]];
-        case PAUSE:if(state==idle){clearGuide();frozen.reset();paused=!paused;update();}break;
+        case PAUSE:if(state==idle){clearGuide();frozen.reset();Orb::mode(!paused);}break;
         case ExitApp: [[fallthrough]];
         case QUIT:
             if(state==starting||state==recording||state==saving){closing=true;stop();}
@@ -546,7 +557,7 @@ LRESULT CALLBACK mainWindow(HWND h,UINT m,WPARAM w,LPARAM l){
         if(movie.completed)message(tr(L"录屏已保存 · 点击定位视频",L"Saved · Show video in Explorer"),5600,movie.file);
         if(closing)DestroyWindow(win);return 0;
     }
-    case WM_DESTROY: KillTimer(win,Observe);Relay::stop();UnregisterHotKey(win,813);
+    case WM_DESTROY: if(Orb::button){DestroyWindow(Orb::button);Orb::button=nullptr;} KillTimer(win,Observe);Relay::stop();UnregisterHotKey(win,813);
         if(armed)cancelSelection();
         Shell_NotifyIconW(NIM_DELETE,&tray);
         PostQuitMessage(0);return 0;
@@ -583,9 +594,6 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int){
     DWORD round=2;DwmSetWindowAttribute(win,33,&round,sizeof(round));
     MARGINS margin{-1,-1,-1,-1};DwmExtendFrameIntoClientArea(win,&margin);
     DWORD backdrop=3,dark=1;DwmSetWindowAttribute(win,38,&backdrop,sizeof(backdrop));DwmSetWindowAttribute(win,20,&dark,sizeof(dark));
-    if(!RegisterHotKey(win,813,MOD_ALT|MOD_NOREPEAT,'Q')){
-        ui.shortcut=RegisterHotKey(win,813,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'A')?L"Ctrl+Alt+A":L"托盘";
-    }
     init();Relay::initRelay();if(!wcsstr(GetCommandLineW(),L"--login"))ShowWindow(win,SW_SHOW);UpdateWindow(win);
     MSG msg;
     while(GetMessageW(&msg,nullptr,0,0)>0){
