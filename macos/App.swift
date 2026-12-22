@@ -21,7 +21,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
     @Published var screen = false
     @Published var running = false
     private lazy var bubble=FloatingButton()
-    @Published var login=SMAppService.mainApp.status == .enabled
+    @Published var login=LoginSupport.enabled
     @Published var floating=UserDefaults.standard.object(forKey:"floating") as? Bool ?? true {
         didSet { UserDefaults.standard.set(floating,forKey:"floating"); syncFloat() }
     }
@@ -212,7 +212,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         show()
         return true
     }
-    func applicationDidBecomeActive(_ notification: Notification) { if item != nil { login=SMAppService.mainApp.status == .enabled; refresh() } }
+    func applicationDidBecomeActive(_ notification: Notification) { if item != nil { login=LoginSupport.enabled; refresh() } }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
         guard recorder.active else { return .terminateNow }
         waitingForQuit = true
@@ -394,6 +394,12 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         let app = NSApplication.shared
         if !CommandLine.arguments.contains("--settings"),let id=Bundle.main.bundleIdentifier,
            let other=NSRunningApplication.runningApplications(withBundleIdentifier:id).first(where:{$0.processIdentifier != getpid() && !$0.isTerminated}) {
+            if let path=other.bundleURL, path != Bundle.main.bundleURL, !CommandLine.arguments.contains("--login") {
+                let alert=NSAlert()
+                alert.messageText=tr("请先退出正在运行的另一个 HoldShot","Quit the other running copy of HoldShot first")
+                alert.informativeText=path.path
+                alert.runModal()
+            }
             other.activate(options:[])
             return
         }

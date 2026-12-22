@@ -3,6 +3,11 @@ import AppKit
 @main struct FloatingTests {
     @MainActor static func main(){
         _ = NSApplication.shared
+        var entry:[String:Any]=["Label":"local.holdshot.login","RunAtLoad":true,"ProgramArguments":["/usr/bin/open","-g","/Applications/HoldShot.app","--args","--login"]]
+        precondition(LoginSupport.matches(entry))
+        entry["ProgramArguments"]=["other"]
+        precondition(!LoginSupport.matches(entry))
+        print("Legacy login identity checks passed")
         let b=FloatingButton()
         let r=NSRect(x:-1200,y:42,width:1200,height:750)
         precondition(FloatingButton.placement(NSPoint(x:-1120,y:-30),in:r,snap:true)==NSPoint(x:-1192,y:50))

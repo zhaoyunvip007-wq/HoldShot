@@ -89,12 +89,51 @@ final class FloatingButton: NSView {
     override func accessibilityPerformPress()->Bool {action?(false);return true}
 }
 
+// Recognize only the historical HoldShot login entry, never run or rewrite its plist.
+enum LoginSupport {
+    static let label="local.holdshot.login"
+    static func matches(_ plist:[String:Any])->Bool {
+        plist["Label"] as? String == label && plist["RunAtLoad"] as? Bool == true &&
+        plist["ProgramArguments"] as? [String] == ["/usr/bin/open","-g","/Applications/HoldShot.app","--args","--login"]
+    }
+    static func control(_ args:[String]) throws -> String {
+        let task=Process(),pipe=Pipe()
+        task.executableURL=URL(fileURLWithPath:"/bin/launchctl")
+        task.arguments=args
+        task.standardOutput=pipe
+        task.standardError=pipe
+        try task.run()
+        let bytes=pipe.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        let text=String(decoding:bytes,as:UTF8.self)
+        guard task.terminationStatus==0 else {
+            throw NSError(domain:"HoldShot.Login",code:Int(task.terminationStatus),userInfo:[NSLocalizedDescriptionKey:text])
+        }
+        return text
+    }
+    static func legacyEnabled()->Bool {
+        let url=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents/"+label+".plist")
+        guard let data=try? Data(contentsOf:url),
+              let plist=try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any],
+              matches(plist) else{return false}
+        let list=(try? control(["print-disabled","gui/\(getuid())"])) ?? ""
+        return !list.split(separator:"\n").contains{$0.contains("\""+label+"\"") && ($0.contains("disabled") || $0.contains("true"))}
+    }
+    static var enabled:Bool { SMAppService.mainApp.status == .enabled || legacyEnabled() }
+}
+
 #if !FLOAT_TEST
 extension Controller {
     @objc func toggleFloat(){floating.toggle()}
     @objc func toggleLogin(){
         let service=SMAppService.mainApp
         do {
+            if LoginSupport.legacyEnabled() {
+                _ = try LoginSupport.control(["disable","gui/\(getuid())/"+LoginSupport.label])
+                if service.status == .enabled {try service.unregister()}
+                login=LoginSupport.enabled
+                return
+            }
             switch service.status {
             case .enabled:try service.unregister()
             case .requiresApproval:SMAppService.openSystemSettingsLoginItems()
@@ -104,7 +143,7 @@ extension Controller {
         } catch {
             let alert=NSAlert(error:error);alert.runModal()
         }
-        login=service.status == .enabled
+        login=LoginSupport.enabled
     }
     func floatMenu()->NSMenu {
         let m=NSMenu()
