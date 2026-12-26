@@ -5,10 +5,8 @@ final class FloatingButton: NSView {
     private let panel = NSPanel(contentRect:NSRect(x:0,y:0,width:36,height:36),
                                 styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
     private var anchor = NSPoint.zero, origin = NSPoint.zero
-    private var start:TimeInterval = 0
-    private var dragging = false, longPress = false
-    private var timer:Timer?
-    var action:((Bool)->Void)?
+    private var dragging = false
+    var action:(()->Void)?
     var options:(()->NSMenu)?
     var standby=true { didSet { if standby != oldValue { needsDisplay=true } } }
     init() {
@@ -43,15 +41,15 @@ final class FloatingButton: NSView {
     func displayButton(_ show:Bool){
         if show && !panel.isVisible {panel.orderFrontRegardless()}
         if !show && panel.isVisible {panel.orderOut(nil);panel.alphaValue=0.42}
-        toolTip=standby ? tr("点击截图 · 长按松开录屏 · 右键设置","Click to capture · Hold for video · Right-click for settings") : tr("点击暂停全局手势及快捷键","Click to pause gestures and shortcuts")
+        toolTip=standby ? tr("点击开启截图和录屏手势 · 右键设置","Enable screenshot and recording gestures · Right-click for settings") : tr("点击暂停全局手势及快捷键","Click to pause gestures and shortcuts")
     }
     override func acceptsFirstMouse(for event:NSEvent?) -> Bool {true}
     override func mouseEntered(with event:NSEvent){panel.alphaValue=1}
     override func mouseExited(with event:NSEvent){panel.alphaValue=0.42}
     override func draw(_ dirtyRect:NSRect){
-        (longPress ? NSColor.systemRed : standby ? .systemBlue : .systemGreen).setFill()
+        (standby ? NSColor.systemGray : NSColor.systemBlue).setFill()
         NSBezierPath(ovalIn:bounds).fill()
-        let symbol=longPress || !standby ? "stop.fill" : "viewfinder"
+        let symbol="power"
         let icon=NSImage(systemSymbolName:symbol,accessibilityDescription:nil)
         let image=NSImage(size:NSSize(width:20,height:20),flipped:false){rect in
             icon?.draw(in:rect)
@@ -63,30 +61,23 @@ final class FloatingButton: NSView {
         if let menu=options?(){NSMenu.popUpContextMenu(menu,with:event,for:self)}
     }
     override func mouseDown(with event:NSEvent){
-        anchor=NSEvent.mouseLocation;origin=panel.frame.origin;start=event.timestamp;dragging=false
-        timer?.invalidate()
-        let t=Timer(timeInterval:0.55,repeats:false){[weak self] _ in
-            guard let self,self.standby,!self.dragging else{return}
-            self.longPress=true;self.needsDisplay=true
-        }
-        timer=t;RunLoop.main.add(t,forMode:.common)
+        anchor=NSEvent.mouseLocation;origin=panel.frame.origin;dragging=false
     }
     override func mouseDragged(with event:NSEvent){
         let p=NSEvent.mouseLocation,dx=p.x-anchor.x,dy=p.y-anchor.y
         guard dragging || hypot(dx,dy)>5 else{return}
-        dragging=true;longPress=false;needsDisplay=true
+        dragging=true
         panel.setFrameOrigin(NSPoint(x:origin.x+dx,y:origin.y+dy))
     }
     override func mouseUp(with event:NSEvent){
-        timer?.invalidate();longPress=false;needsDisplay=true
         if dragging {
             dragging=false
             guard let r=(NSScreen.screens.first{$0.frame.contains(NSEvent.mouseLocation)} ?? panel.screen ?? NSScreen.main)?.visibleFrame else{return}
             let p=Self.placement(panel.frame.origin,in:r,snap:true)
             panel.setFrameOrigin(p);UserDefaults.standard.set(NSStringFromPoint(p),forKey:"floatingPosition")
-        } else {action?(event.timestamp-start>=0.55)}
+        } else {action?()}
     }
-    override func accessibilityPerformPress()->Bool {action?(false);return true}
+    override func accessibilityPerformPress()->Bool {action?();return true}
 }
 
 // Recognize only the historical HoldShot login entry, never run or rewrite its plist.

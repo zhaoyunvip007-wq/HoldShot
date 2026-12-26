@@ -172,11 +172,7 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
         item = NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item.menu = NSMenu()
         item.menu?.delegate = self
-        bubble.action = { [weak self] video in
-            guard let self else{return}
-            if !self.paused { self.paused=true; return }
-            if video { self.selectMovie() } else { self.selectShot() }
-        }
+        bubble.action = { [weak self] in self?.toggle() }
         bubble.options = { [weak self] in self?.floatMenu() ?? NSMenu() }
         bridge.start()
         pointer.recorder = recorder
@@ -293,7 +289,12 @@ final class Controller: NSObject, NSApplicationDelegate, ObservableObject, NSMen
             }
         }.resume()
     }
-    @objc func toggle() { paused.toggle() }
+    @objc func toggle() {
+        guard !selecting, !checkingScreen, !active else {return}
+        if paused && !screen {
+            checkScreen { [weak self] in self?.paused=false }
+        } else { paused.toggle() }
+    }
     @objc func language() { english.toggle() }
     func hide() { panel = nil; window?.orderOut(nil) }
     @objc func quit() { NSApp.terminate(nil) }

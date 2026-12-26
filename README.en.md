@@ -1,14 +1,14 @@
-# HoldShot 3.3.0
+# HoldShot 3.3.1
 
 Capture screenshots and video locally, or use Wire to send text, images and recordings between Mac and Windows.
 
-[Windows 11 x64](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.0/HoldShot-Windows11-x64.zip) · [macOS 15+ Universal](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.0/HoldShot-macOS-universal.zip) · [Release notes and SHA-256](https://github.com/zhaoyunvip007-wq/HoldShot/releases/tag/v3.3.0) · [中文](README.md)
+[Windows 11 x64](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.1/HoldShot-Windows11-x64.zip) · [macOS 15+ Universal](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.1/HoldShot-macOS-universal.zip) · [Release notes and SHA-256](https://github.com/zhaoyunvip007-wq/HoldShot/releases/tag/v3.3.1) · [中文](README.md)
 
 ### Floating button and launch at login
 
-Click the blue button, release and drag a screenshot area. Hold for 0.55 seconds until red, release and drag to record. Escape cancels selection. Use the recording bar to stop. Each action returns to standby. Drag the button to dock it on either side of the screen.
+Click once to enable both gestures. Hold in the target area for 0.4 s to capture or 1.2 s to record, then drag. Both stay enabled until you click the button again. Drag the button to dock it on either side of the screen.
 
-Standby releases global gestures and hotkeys, including clipboard send. Wire can still receive. Enable gestures at the top right for continuous use. Click the green button to pause again. Enable **Launch at login** on the standby page or by right-clicking the floating button. Restore a hidden button from the menu bar or tray. Quitting the app removes the button.
+Standby releases global gestures and hotkeys, including clipboard send. Wire can still receive. Enable gestures at the top right for continuous use. Click the floating button again to pause. Enable **Launch at login** on the standby page or by right-clicking the floating button. Restore a hidden button from the menu bar or tray. Quitting the app removes the button.
 
 On Mac, quit the previous copy, keep backups as ZIP files and replace the app in Applications before launching. Keep one runnable copy. Ad hoc signing can require new permission after upgrades. The access check reports duplicate paths without resetting permissions.
 

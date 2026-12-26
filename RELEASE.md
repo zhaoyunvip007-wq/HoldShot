@@ -1,12 +1,12 @@
-## HoldShot 3.3.0 · Mac 与 Windows 同步更新
+## HoldShot 3.3.1 · Mac 与 Windows 同步更新
 
-[下载 Windows 11 x64](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.0/HoldShot-Windows11-x64.zip) · [下载 macOS 15+ 通用版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.0/HoldShot-macOS-universal.zip) · [SHA-256 校验值](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.0/SHA256SUMS.txt)
+[下载 Windows 11 x64](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.1/HoldShot-Windows11-x64.zip) · [下载 macOS 15+ 通用版](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.1/HoldShot-macOS-universal.zip) · [SHA-256 校验值](https://github.com/zhaoyunvip007-wq/HoldShot/releases/download/v3.3.1/SHA256SUMS.txt)
 
 ### 悬浮球与登录启动
 
-- 默认待机。单击蓝色悬浮球，松开后拖选截图。按住约 0.55 秒变红，松开再拖选录屏。选区中按 Esc 取消，录屏时用控制条停止。结束后回到待机。
+- 悬浮球是截图和录屏的总开关。点一次同时开启两种手势，再点一次一起关闭。开启后在目标区域按住鼠标再拖选，默认按住 0.4 秒截图，1.2 秒录屏。截图、录屏结束或取消后仍保持开启。
 - 拖动悬浮球可换位置，松开后自动贴近屏幕左右边缘。右键打开菜单。隐藏后可在 Mac 菜单栏或 Windows 托盘恢复。
-- 待机时不监听全局长按，也不占用截图和发送剪贴板的快捷键。Wire 接收和截图卡片仍可用。点主界面右上角启用连续手势，再点绿色悬浮球即可暂停。
+- 待机时不监听全局长按，也不占用截图和发送剪贴板的快捷键。Wire 接收和截图卡片仍可用。也可以从主界面右上角切换。
 - 在待机首页或悬浮球右键菜单开启「登录时启动」。首次使用需手动开启。彻底退出后悬浮球也会关闭。
 - Mac 升级前请退出旧版，旧副本以 ZIP 备份。把新版移到「应用程序」并替换旧版后再启动，只保留一个可运行的 HoldShot.app。本地签名更新后系统可能要求重新授权。权限检测会列出发现的其他副本，不会自动重置权限。
 

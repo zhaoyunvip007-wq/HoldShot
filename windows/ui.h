@@ -107,7 +107,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
     if(s.page!=Page::home)text(22,23,73,tr(L"‹  返回",L"‹  Back"),13,accent);
     if(s.page==Page::home){
         center(83,L"HoldShot",25,ink,true);
-        center(115,s.busy?s.status:s.paused&&!s.floating?tr(L"全局手势与快捷键已暂停，可使用下方按钮。",L"Hotkeys are off. Use the buttons below."):s.paused?tr(L"点悬浮球截图，长按松开录屏。全局快捷键已释放。",L"Click the bubble to capture, hold for video. Hotkeys off."):
+        center(115,s.busy?s.status:s.paused&&!s.floating?tr(L"全局手势与快捷键已暂停，可使用下方按钮。",L"Hotkeys are off. Use the buttons below."):s.paused?tr(L"点击悬浮球开启截图和录屏，再点一次关闭。",L"Click the floating button to toggle both capture gestures."):
             tr(L"空白处按住 ",L"Hold for ")+sec+tr(L" 秒截图，按住 1.2 秒录屏。",L" s for a screenshot, 1.2 s to record."),13,muted);
         surface(CaptureOnce,95,145,115,37);surface(RecordOnce,220,145,115,37);surface(WirePanel,345,145,120,37);
         symbol(115,163,false,s.busy?muted:accent);symbol(241,163,true,s.busy?red:accent);
@@ -172,7 +172,7 @@ template<class Canvas>void scene(Canvas& c,const ViewState& s){
         segment(ThemeStart+1,337,298,91,tr(L"浅色",L"Light"),s.theme==1);
         segment(ThemeStart+2,428,298,91,tr(L"深色",L"Dark"),s.theme==2);
         text(48,369,155,tr(L"检查更新",L"Check for updates"),13,accent);
-        text(216,369,145,L"3.3.0" HOLDSHOT_SUFFIX,12,muted,1);
+        text(216,369,145,L"3.3.1" HOLDSHOT_SUFFIX,12,muted,1);
         text(419,369,95,tr(L"退出",L"Quit"),13,red,2);
     }else if(s.page==Page::wire){
         center(79,L"HoldShot Wire",23,ink,true);center(123,wire,15,s.online?green:muted,true);

@@ -23,7 +23,7 @@ wstring savedPath;
 HFONT normal;
 HICON icon;
 constexpr UINT versionQuery=WM_APP+20;
-constexpr LRESULT buildNumber=30300;
+constexpr LRESULT buildNumber=30301;
 NOTIFYICONDATAW tray{};
 UINT taskbar;
 Gesture gesture;

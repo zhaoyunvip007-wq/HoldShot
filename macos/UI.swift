@@ -89,7 +89,7 @@ struct SettingsView: View {
         if model.active { return model.state }
         if !model.screen { return tr("截图和录屏需要屏幕录制权限，点击右上角检测。","Check screen recording access at the top right to start capturing.") }
         if model.paused && !model.floating { return tr("全局手势与快捷键已暂停，可使用下方按钮。","Hotkeys are off. Use the buttons below.") }
-        if model.paused { return tr("点击悬浮球截图，长按松开录屏。全局快捷键已释放。","Click the bubble to capture, hold for video. Hotkeys off.") }
+        if model.paused { return tr("点击悬浮球开启截图和录屏，再点一次关闭。","Click the floating button to toggle both capture gestures.") }
         if !model.running { return tr("手势未启动，请重新打开 HoldShot。","Relaunch HoldShot to enable gestures.") }
         let whereToHold = model.everywhere ? tr("空白处","In an empty area,") : tr("浏览器空白处","In a browser,")
         return tr("\(whereToHold)按住 \(delay) 秒截图，按住 \(movieDelay) 秒录屏。",

@@ -15,7 +15,7 @@ import AppKit
         b.displayButton(true)
         precondition(b.window?.isVisible==true && b.window?.isKeyWindow==false)
         var actions=[Bool]()
-        b.action={actions.append($0)}
+        b.action={b.standby.toggle(); actions.append(b.standby)}
         func mouse(_ type:NSEvent.EventType,_ t:Double)->NSEvent {
             NSEvent.mouseEvent(with:type,location:.zero,modifierFlags:[],timestamp:t,windowNumber:b.window!.windowNumber,context:nil,eventNumber:1,clickCount:1,pressure:1)!
         }
@@ -23,9 +23,12 @@ import AppKit
             b.mouseDown(with:mouse(.leftMouseDown,10))
             b.mouseUp(with:mouse(.leftMouseUp,10+t))
         }
-        precondition(actions==[false,false,true,true])
+        precondition(actions==[false,true,false,true])
+        precondition(b.accessibilityPerformPress() && !b.standby)
+        precondition(b.accessibilityPerformPress() && b.standby)
+        b.action=nil
         b.displayButton(false)
         precondition(b.window?.isVisible==false)
-        print("Mac floating panel: nonactivating, tap/hold, hide, both edges and negative coordinates passed")
+        print("Mac floating panel: nonactivating, alternating tap/hold toggles, hide, both edges and negative coordinates passed")
     }
 }

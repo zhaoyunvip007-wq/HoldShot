@@ -4,7 +4,6 @@ constexpr int visibility=FloatControl,login=LoginControl;
 HWND button=nullptr;
 bool visible=true,drag=false,hover=false,pressed=false;
 POINT anchor{},origin{};
-ULONGLONG began=0;
 constexpr wchar_t runKey[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 wstring command(){
     wchar_t path[32768];
@@ -50,7 +49,7 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
     case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
     case WM_LBUTTONDOWN:
         GetCursorPos(&anchor);{RECT r{};GetWindowRect(h,&r);origin={r.left,r.top};}
-        pressed=true;drag=false;began=GetTickCount64();SetCapture(h);SetTimer(h,2,550,nullptr);fade();return 0;
+        pressed=true;drag=false;SetCapture(h);fade();return 0;
     case WM_MOUSEMOVE:{
         if(!hover){hover=true;TRACKMOUSEEVENT t{sizeof(t),TME_LEAVE,h,0};TrackMouseEvent(&t);fade();}
         if(pressed){
@@ -61,28 +60,24 @@ LRESULT CALLBACK proc(HWND h,UINT m,WPARAM w,LPARAM l){
         return 0;
     }
     case WM_MOUSELEAVE:hover=false;fade();return 0;
-    case WM_CAPTURECHANGED:pressed=false;KillTimer(h,2);fade();return 0;
+    case WM_CAPTURECHANGED:pressed=false;fade();return 0;
     case WM_LBUTTONUP:{
         if(!pressed)return 0;
-        bool movie=GetTickCount64()-began>=550;
         ReleaseCapture();
         if(drag){RECT r{};GetWindowRect(h,&r);place(r.left,r.top,true);}
-        else if(!paused)SendMessageW(win,WM_COMMAND,PAUSE,0);
-        else armSelection(movie?Gesture::video:Gesture::photo);
+        else SendMessageW(win,WM_COMMAND,PAUSE,0);
         return 0;
     }
     case WM_RBUTTONUP:popup();return 0;
-    case WM_TIMER:if(w==2){KillTimer(h,2);fade();}else sync();return 0;
+    case WM_TIMER:sync();return 0;
     case WM_PAINT:{
         PAINTSTRUCT ps;HDC dc=BeginPaint(h,&ps);
         Surface c(dc,scale);
-        bool video=pressed&&!drag&&GetTickCount64()-began>=550;
-        c.box(0,0,36,36,18,video?0xDB334C:paused?0x086BDD:0x0A9569);
-        for(int i:{-1,1})for(int j:{-1,1}){
-            c.line(18+i*8,18+j*4,18+i*8,18+j*8,2,0xffffff);
-            c.line(18+i*4,18+j*8,18+i*8,18+j*8,2,0xffffff);
-        }
-        c.box(15,15,6,6,video||!paused?0:3,0xffffff);
+        c.box(0,0,36,36,18,paused?0x73777F:0x086BDD);
+        Gdiplus::Pen pen(Surface::color(0xffffff),2.2f);
+        pen.SetStartCap(Gdiplus::LineCapRound);pen.SetEndCap(Gdiplus::LineCapRound);
+        c.g.DrawArc(&pen,10.f,10.f,16.f,16.f,-52.f,284.f);
+        c.line(18,8,18,17,2.2f,0xffffff);
         EndPaint(h,&ps);return 0;
     }}
     return DefWindowProcW(h,m,w,l);
